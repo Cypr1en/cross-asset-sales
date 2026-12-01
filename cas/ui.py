@@ -96,7 +96,7 @@ BASE_CSS = """
 [data-testid="stSidebar"] [data-testid="stButtonGroup"] button { min-height: 1.9rem; padding: .1rem .6rem; }
 [data-testid="stSidebar"] [data-testid="stButtonGroup"] button p { font-size: .8rem; }
 [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p { font-size: .75rem; color: var(--muted); }
-.block-container { padding-top: 4.5rem; padding-bottom: 3rem; max-width: 1480px; }
+[data-testid="stMainBlockContainer"], .block-container { padding-top: 5rem !important; padding-bottom: 3rem; max-width: 1480px; }
 h1, h2, h3, h4 { letter-spacing: -0.01em; }
 .cas-head { margin: 0 0 .2rem 0; }
 .cas-kicker { display:flex; align-items:center; gap:.45rem; font-size:.78rem; font-weight:600;

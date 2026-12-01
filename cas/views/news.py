@@ -122,7 +122,7 @@ def render():
                      "Nombre de titres par thème sur les 3 derniers jours (un titre peut avoir plusieurs thèmes)."))
         cs = pd.Series(counts).sort_values()
         fig = go.Figure(go.Bar(x=cs.values, y=cs.index, orientation="h",
-                               marker=dict(color=ui.SERIES[0], cornerradius=4), text=cs.values,
+                               marker=dict(color=ui.SERIES[0], cornerradius=4), text=[f"{int(v)}" for v in cs.values],
                                textposition="outside", cliponaxis=False,
                                hovertemplate="%{y}: %{x}<extra></extra>"))
         ui.style(fig, height=60 + 26 * len(cs), legend=False, hover="closest")
