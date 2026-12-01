@@ -127,10 +127,10 @@ def render():
         f'<div class="cas-card" style="--accent:{accent}"><div class="cas-step">{ui.esc(a)}</div><p>{b}</p></div>'
         for a, b in steps) + "</div>")
     ui.insight("read", t(
-        "Use the buttons at the top of every page to switch between <b>French and English</b> and between the "
+        "Use the two switches in the sidebar, under the page list, to switch between <b>French and English</b> and between the "
         "<b>Classic</b> layout (light) and the <b>Terminal</b> layout (dark, monospace, market-screen style). "
         "Pages are listed in the sidebar; hover any chart for exact values.",
-        "Les boutons en haut de chaque page permettent de passer du <b>français à l'anglais</b> et de la mise en page "
+        "Les deux sélecteurs de la barre latérale, sous la liste des pages, permettent de passer du <b>français à l'anglais</b> et de la mise en page "
         "<b>Classique</b> (claire) à la mise en page <b>Terminal</b> (sombre, police à chasse fixe, style écran de "
         "marché). Les pages sont listées dans la barre latérale ; survolez un graphique pour voir les valeurs "
         "exactes."), title=t("Language and layout", "Langue et mise en page"))

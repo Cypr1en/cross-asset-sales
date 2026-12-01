@@ -85,11 +85,11 @@ pages = {
 }
 nav = st.navigation(pages, position="sidebar")
 
-_, c_lang, c_mode = st.columns([4, 2.1, 2.3], vertical_alignment="center")
-c_lang.segmented_control(t("Language", "Langue"), list(LANGS), format_func=LANGS.get, key="lang_w",
-                         on_change=_sync, args=("lang_w", "lang"), label_visibility="collapsed")
-c_mode.segmented_control(t("Layout", "Mise en page"), list(ui.MODES), format_func=lambda m: ui.L(ui.MODES[m]),
-                         key="mode_w", on_change=_sync, args=("mode_w", "ui_mode"), label_visibility="collapsed")
+with st.sidebar:
+    st.segmented_control(t("Language", "Langue"), list(LANGS), format_func=LANGS.get, key="lang_w",
+                         on_change=_sync, args=("lang_w", "lang"))
+    st.segmented_control(t("Layout", "Mise en page"), list(ui.MODES), format_func=lambda m: ui.L(ui.MODES[m]),
+                         key="mode_w", on_change=_sync, args=("mode_w", "ui_mode"))
 ui.inject_css()
 
 if st.get_option("theme.base") != "light":  # launched from another folder: this app's config.toml was not read
