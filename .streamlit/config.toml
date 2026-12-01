@@ -1,0 +1,21 @@
+# Cross Asset Sales dashboard: light base theme (the Terminal layout is applied by the app's CSS).
+[theme]
+base = "light"
+primaryColor = "#2a78d6"
+backgroundColor = "#f6f7f9"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#0b0b0b"
+font = "sans serif"
+baseRadius = "0.6rem"
+borderColor = "#e3e2dc"
+showWidgetBorder = true
+
+[theme.sidebar]
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f6f7f9"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
