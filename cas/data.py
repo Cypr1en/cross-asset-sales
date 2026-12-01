@@ -49,8 +49,14 @@ def load_fred_key() -> None:
     except Exception:
         key = ""
     if not key:
-        try:
-            key = st.secrets.get("FRED_API_KEY", "")
+        try:  # top level, any letter case, or inside a [section]
+            for k, v in st.secrets.items():
+                if k.upper() == "FRED_API_KEY" and isinstance(v, str):
+                    key = v
+                elif hasattr(v, "items"):
+                    key = next((str(x) for kk, x in v.items() if kk.upper() == "FRED_API_KEY"), key)
+                if key:
+                    break
         except Exception:
             key = ""
     if key:

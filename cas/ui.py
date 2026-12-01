@@ -93,7 +93,7 @@ def __getattr__(name):  # ui.INK, ui.GRID, ui.SERIES… follow the current inter
 # --- CSS ------------------------------------------------------------------------------------
 BASE_CSS = """
 .stApp { background: var(--page); }
-.block-container { padding-top: 1.2rem; padding-bottom: 3rem; max-width: 1480px; }
+.block-container { padding-top: 3.75rem; padding-bottom: 3rem; max-width: 1480px; }
 h1, h2, h3, h4 { letter-spacing: -0.01em; }
 .cas-head { margin: 0 0 .2rem 0; }
 .cas-kicker { display:flex; align-items:center; gap:.45rem; font-size:.78rem; font-weight:600;
