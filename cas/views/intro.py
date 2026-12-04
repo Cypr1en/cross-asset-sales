@@ -1,12 +1,15 @@
 """Introduction: who built the dashboard, how it works, and a map of the pages."""
 
+# Streamlit, design system and language helper.
 import streamlit as st
 
 from cas import ui
 from cas.i18n import t
 
+# Public LinkedIn profile.
 LINKEDIN = "https://www.linkedin.com/in/cyprien-ollive"
 
+# One card per page of the dashboard: asset class, title and summary in both languages.
 PAGES = [  # (asset key, English title, French title, English summary, French summary)
     ("cross", "Overview", "Vue d'ensemble",
      "One screen across asset classes: moves, a cross-asset heatmap, the market regime and the day's talking points.",
@@ -46,12 +49,15 @@ PAGES = [  # (asset key, English title, French title, English summary, French su
 ]
 
 
+# A simple card: coloured dot, title and text.
 def _card(title: str, colour: str, body: str) -> str:
     return f'<div class="cas-card"><h4><i style="background:{colour}"></i>{ui.esc(title)}</h4>{body}</div>'
 
 
+# Draw the introduction page.
 def render():
     accent = ui.ASSET["cross"][1]
+    # Header: name, role and a short presentation.
     ui.show(f"""
     <div class="cas-hero" style="--accent:{accent}">
     <div class="cas-kicker"><span class="dot"></span>{t("Cross-asset sales dashboard", "Tableau de bord ventes cross-asset")}</div>
@@ -69,6 +75,7 @@ def render():
     <a class="cas-btn" href="{LINKEDIN}" target="_blank" rel="noopener">LinkedIn ↗</a>
     </div>""")
 
+    # Profile cards: education, experience, certifications, languages.
     ui.section(t("Profile", "Profil"))
     c = ui.pal()["SERIES"]
     cards = [
@@ -99,6 +106,7 @@ def render():
     ]
     ui.show('<div class="cas-grid">' + "".join(cards) + "</div>")
 
+    # How the dashboard works: data sources, refresh, method.
     ui.section(t("How the dashboard works", "Comment fonctionne le tableau de bord"))
     steps = [
         (t("1 · Data", "1 · Données"), t(
@@ -135,10 +143,12 @@ def render():
         "marché). Les pages sont listées dans la barre latérale ; survolez un graphique pour voir les valeurs "
         "exactes."), title=t("Language and layout", "Langue et mise en page"))
 
+    # One card per page.
     ui.section(t("Pages", "Pages"))
     ui.show('<div class="cas-grid">' + "".join(
         _card(t(en, fr), ui.ASSET[k][1], f"<p>{t(den, dfr)}</p>") for k, en, fr, den, dfr in PAGES) + "</div>")
 
+    # Tools used, then the limits of free data.
     ui.section(t("Built with", "Technologies"))
     ui.show('<div class="cas-grid">' + _card("Python", ui.ASSET["about"][1], t(
         "<p>Streamlit (interface), pandas and NumPy (data and maths), Plotly (charts), yfinance and requests (data "
@@ -151,4 +161,5 @@ def render():
         "Projet personnel à visée pédagogique. Les données sont gratuites, parfois différées (environ 15 minutes pour "
         "Yahoo Finance) ou ponctuellement manquantes, et les modèles de valorisation sont simplifiés. Rien ici ne "
         "constitue un conseil en investissement."), title=t("Disclaimer", "Avertissement"))
+    # Space at the bottom of the page.
     st.html("<div style='height:.5rem'></div>")

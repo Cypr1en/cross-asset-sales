@@ -1,16 +1,19 @@
 """Credit: spreads by rating and region, compression, implied default risk, carry cushions,
 credit ETFs and the link with equity volatility."""
 
+# NumPy / pandas, Plotly and Streamlit.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+# Loaders, design system, language helpers, instrument lists.
 from cas import data, ui
 from cas.i18n import fdate, h, t
 from cas.universe import CREDIT_ETFS, CREDIT_INDICES, CREDIT_OAS, CREDIT_YIELDS, name
 
 
+# KPI tiles: headline spreads (bp) and effective yields (%), with their percentile since 2018.
 def _cards(fr: dict):
     cards = []
     for label, i, *_ in CREDIT_INDICES + [(lab, i) for lab, i in CREDIT_YIELDS]:
@@ -18,8 +21,10 @@ def _cards(fr: dict):
         m = data.moves(s, "rate")
         if not m:
             continue
+        # ICE BofA effective-yield series end in 'EY'; the others are spreads.
         is_spread = not i.endswith("EY")  # ICE BofA effective yields end in EY
         value = f"{m['last'] * 100:.0f} bp" if is_spread else ui.fmt_rate(m["last"])
+        # Where today's level sits in its history (percentile).
         pct = data.percentile(s, m["last"])
         title = name(label) + (t(" spread", " (spread)") if is_spread else "")
         sub = (f"{h('1M')} {data.fmt_move(m['1M'], 'rate')} · "
@@ -34,6 +39,7 @@ def _cards(fr: dict):
               "(bas = spreads serrés)."))
 
 
+# Three years of each headline spread, one panel each.
 def _history(fr: dict):
     series = {name(lab): fr[i].loc[fr[i].index >= fr[i].index[-1] - pd.DateOffset(years=3)] * 100
               for lab, i, *_ in CREDIT_INDICES if not fr.get(i, pd.Series(dtype=float)).empty}
@@ -45,9 +51,11 @@ def _history(fr: dict):
                   "Trois ans de chaque spread en points de base, chacun sur sa propre échelle."))
 
 
+# Rating ladder: spread by rating today vs one year ago, and decompression gaps.
 def _ladder(fr: dict):
     c1, c2 = st.columns([1.3, 1])
     rows = []
+    # Spread now, one year ago, and its percentile, for each rating bucket.
     for lab, i, bucket, _ in CREDIT_OAS:
         s = fr.get(i, pd.Series(dtype=float)).dropna()
         if s.empty:
@@ -58,8 +66,10 @@ def _ladder(fr: dict):
         return
     df = pd.DataFrame(rows, columns=["rating", "bucket", "now", "y1", "pct"])
     with c1:
+        # Darker shade for high-yield buckets.
         dark = "#9c2f5e" if ui.mode() == "classic" else "#ff4fa0"
         fig = go.Figure()
+        # Bars = today, dots = one year ago, log scale (spreads range from 50 to 1,000+ bp).
         fig.add_trace(go.Bar(x=df["rating"], y=df["now"], name=t("Today", "Aujourd'hui"),
                              marker=dict(color=[ui.ASSET["credit"][1] if b == "IG" else dark for b in df["bucket"]],
                                          cornerradius=4),
@@ -76,8 +86,10 @@ def _ladder(fr: dict):
                   "Spread des entreprises américaines par notation aujourd'hui (barres ; clair = investment grade, foncé "
                   "= high yield) et il y a un an (tiret) ; échelle logarithmique car le CCC paie environ 20 fois le AAA."))
     with c2:
+        # Spread series in bp.
         def sp(i):
             return fr.get(i, pd.Series(dtype=float)).dropna() * 100
+        # Decompression gaps: HY − IG, BBB − A, CCC − BB, with their 1-year change and percentile.
         pairs = [("HY − IG", sp("BAMLH0A0HYM2") - sp("BAMLC0A0CM")), ("BBB − A", sp("BAMLC0A4CBBB") - sp("BAMLC0A3CA")),
                  ("CCC − BB", sp("BAMLH0A3HYC") - sp("BAMLH0A1HYBB"))]
         trs = []
@@ -95,6 +107,7 @@ def _ladder(fr: dict):
                       "= decompression (they discriminate: stress building).",
                       "Écart entre une catégorie risquée et une plus sûre : en baisse = compression (les investisseurs "
                       "cherchent du rendement), en hausse = décompression (ils deviennent sélectifs : la tension monte)."))
+        # How many buckets sit in the tightest fifth of their history.
         tight = int((df["pct"] < 20).sum())
         ui.insight("read", t(f"{tight} of {len(df)} rating buckets trade in the tightest 20 % of their history. Tight spreads "
                              "leave little cushion: the asymmetry is to the wider side."
@@ -106,25 +119,31 @@ def _ladder(fr: dict):
                    title=t("Valuation", "Valorisation"))
 
 
+# Default risk implied by spreads (credit triangle), with adjustable recovery rates.
 def _default_risk(fr: dict):
     c1, c2, c3 = st.columns(3)
     rec_ig = c1.slider(t("Recovery rate, investment grade", "Taux de recouvrement, investment grade"), 0.0, 0.8, 0.40,
                        0.05, key="cr_rec_ig")
     rec_hy = c2.slider(t("Recovery rate, high yield", "Taux de recouvrement, high yield"), 0.0, 0.8, 0.35, 0.05,
                        key="cr_rec_hy")
+    # Typical spread durations, used for the breakeven widening.
     dur_ig, dur_hy = 6.5, 3.2
     c3.caption(t(f"Spread duration assumed: IG {dur_ig} years, HY {dur_hy} years (typical index levels).",
                  f"Duration de spread retenue : IG {dur_ig} ans, HY {dur_hy} ans (niveaux typiques des indices)."
                  .replace(".5 ans", ",5 ans").replace(".2 ans", ",2 ans")))
     rows = []
+    # For each rating bucket...
     for lab, i, bucket, _ in CREDIT_OAS:
         s = fr.get(i, pd.Series(dtype=float)).dropna()
         if s.empty:
             continue
+        # ...spread in decimals, recovery rate of its category...
         spread = s.iloc[-1] / 100
         rec = rec_ig if bucket == "IG" else rec_hy
+        # ...hazard rate λ = spread / (1 − recovery), default probabilities over 1 and 5 years...
         lam = spread / (1 - rec)
         pd1, pd5 = 1 - np.exp(-lam), 1 - np.exp(-5 * lam)
+        # ...and breakeven widening = spread / duration (the widening that wipes out one year of carry).
         dur = dur_ig if bucket == "IG" else dur_hy
         rows.append([f"<b>{name(lab)}</b>", f"{spread * 1e4:.0f} bp", f"{lam * 100:.2f}%", f"{pd1 * 100:.2f}%",
                      f"{pd5 * 100:.1f}%", f"{spread * 1e4 / dur:.0f} bp"])
@@ -145,6 +164,7 @@ def _default_risk(fr: dict):
                              "et dépassent donc nettement les taux de défaut historiques (surtout en investment grade)."))
 
 
+# Credit ETFs: price and 1D / 1M / YTD / 1Y moves.
 def _etfs(px: pd.DataFrame):
     rows = []
     for nm, tk in CREDIT_ETFS:
@@ -160,6 +180,7 @@ def _etfs(px: pd.DataFrame):
               "couvrir aujourd'hui."))
 
 
+# HY spread against the VIX: daily scatter over two years, today highlighted.
 def _credit_vs_equity(fr: dict, px: pd.DataFrame):
     hy = fr.get("BAMLH0A0HYM2", pd.Series(dtype=float)) * 100
     vix = data.col(px, "^VIX")
@@ -181,6 +202,7 @@ def _credit_vs_equity(fr: dict, px: pd.DataFrame):
         ui.note(t("Each dot is one day: equity implied volatility (x) against the high-yield spread (y).",
                   "Chaque point est une journée : volatilité implicite des actions (x) contre spread high yield (y)."))
     with c2:
+        # Correlation of daily changes, and today's spread vs the level implied by the VIX (linear fit).
         corr = df["hy"].diff().corr(df["vix"].diff())
         fair = np.polyval(np.polyfit(df["vix"], df["hy"], 1), df["vix"].iloc[-1])
         gap = df["hy"].iloc[-1] - fair
@@ -201,7 +223,9 @@ def _credit_vs_equity(fr: dict, px: pd.DataFrame):
                    title=t("Credit vs equity", "Crédit contre actions"))
 
 
+# Draw the Credit page.
 def render():
+    # FRED spread and yield series, plus credit ETFs and the VIX from Yahoo.
     ids = (tuple(i for _, i, *_ in CREDIT_INDICES) + tuple(i for _, i, *_ in CREDIT_OAS)
            + tuple(i for _, i in CREDIT_YIELDS))
     with st.spinner(t("Loading credit data…", "Chargement des données de crédit…")):
@@ -215,10 +239,12 @@ def render():
                      "ce que ces spreads impliquent pour les défauts ; et comment le crédit se comporte face à la "
                      "volatilité des actions."), "credit",
                    (t("ICE BofA spreads to ", "Spreads ICE BofA au ") + fdate(hy.index[-1])) if hy is not None and len(hy) else None)
+    # No FRED key: say what is missing.
     if not data.fred_key():
         ui.insight("warn", t("No FRED key found: spreads need FRED_API_KEY in .streamlit/secrets.toml (see README).",
                              "Aucune clé FRED trouvée : les spreads nécessitent FRED_API_KEY dans .streamlit/secrets.toml "
                              "(voir le README)."))
+    # Sections: KPI tiles, history, rating ladder, default risk, ETFs, credit vs equity vol, then the CDS caveat.
     _cards(fr)
     ui.section(t("Spread history by market", "Historique des spreads par marché"))
     _history(fr)

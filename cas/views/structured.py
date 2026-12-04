@@ -1,24 +1,29 @@
 """Structured products: how the main payoffs work, what drives their coupon, and a live
 Monte Carlo pricer fed with today's market (spot, volatility, rates, correlation)."""
 
+# NumPy / pandas, Plotly and Streamlit.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+# Pricing engines (analytics), loaders, design system, language helpers.
 from cas import analytics as an
 from cas import data, ui
 from cas.i18n import L, is_fr, t
 
+# Underlyings: Yahoo ticker, currency, dividend yield assumption, volatility index.
 UNDERLYINGS = {  # name: (Yahoo ticker, currency, dividend yield assumption %, implied-vol index or None)
     "Euro Stoxx 50": ("^STOXX50E", "EUR", 3.0, "^V2TX"),
     "S&P 500": ("^GSPC", "USD", 1.3, "^VIX"),
     "CAC 40": ("^FCHI", "EUR", 3.0, None),
     "Nikkei 225": ("^N225", "JPY", 1.8, None),
 }
+# Indices of the worst-of basket; flat issuer funding spread added to the discount rate.
 WORST_OF = ["Euro Stoxx 50", "S&P 500", "Nikkei 225"]
 FUNDING = 0.006  # flat issuer funding spread used by the vanilla-option products (60 bp)
 
+# Product names, then for each product: how it works, who buys it, key risks, market parameters (bilingual).
 PNAME = {"Autocall": ("Autocall", "Autocall"), "Phoenix": ("Phoenix", "Phoenix"), "Athena": ("Athena", "Athena"),
          "Reverse convertible": ("Reverse convertible", "Reverse convertible"), "Worst-of": ("Worst-of", "Worst-of"),
          "Digital": ("Digital", "Digitale"), "Capital protected": ("Capital protected", "Capital garanti"),
@@ -187,6 +192,7 @@ PRODUCTS = {
                 "la durée ≈ 1 − exp(−spread ÷ (1 − recouvrement) × T).")),
 }
 
+# Data and model caveats by product (shown at the bottom of the page).
 CAVEATS = {
     "_equity": ("Teaching pricer: lognormal model with flat volatility (no smile, no stochastic vol), constant "
                 "dividends, European protection barrier, no quanto adjustment for the worst-of. Real desk prices "
@@ -212,62 +218,76 @@ CAVEATS = {
 }
 
 
+# Number with a decimal comma in French.
 def _num(x) -> str:
     """Plain number for widget labels and axis categories (decimal comma in French)."""
     s = f"{x:g}"
     return s.replace(".", ",") if is_fr() else s
 
 
+# '5y' / '5 ans' on chart axes.
 def _years(x) -> str:
     return t(f"{_num(x)}y", f"{_num(x)} an" + ("s" if x >= 2 else ""))
 
 
+# '5 years' / '5 ans' in sentences.
 def _dur(T) -> str:
     """Maturity in words: 1 year / 0,5 an / 2 ans."""
     return t(f"{_num(T)} year" + ("s" if T > 1 else ""), f"{_num(T)} an" + ("s" if T >= 2 else ""))
 
 
+# Hex colour → rgba with transparency (for shaded areas).
 def _rgba(hex_colour: str, alpha: float) -> str:
     h = hex_colour.lstrip("#")
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
 
 
 @st.cache_data(show_spinner=False, max_entries=48)
+# Risk-neutral Monte Carlo paths of the underlyings' performance on the observation dates (cached).
 def _paths(n_assets: int, vols: tuple, rho: float, r: float, q: tuple, T: float, freq: int, n_paths: int = 20000):
     return an.simulate_performance(n_assets, np.array(vols), rho, r, np.array(q), T, freq, n_paths=n_paths)
 
 
+# Market inputs: spot, volatility, dividend, currency per underlying; correlation; rate curves.
 def _market(px: pd.DataFrame, fr: dict, ecb: pd.DataFrame) -> dict:
     out = {}
+    # For each underlying...
     for nm, (tk, ccy, dy, vix) in UNDERLYINGS.items():
         s = data.col(px, tk)
         if s.empty:
             continue
+        # ...3-month realised vol...
         rv = float(np.log(s).diff().iloc[-63:].std() * np.sqrt(252) * 100)
         iv = np.nan
+        # ...implied vol from its volatility index (VIX, VSTOXX...) if it is recent...
         if vix:
             v = data.col(px, vix)
             # only a fresh vol index (VSTOXX on Yahoo sometimes stops updating)
             if not v.empty and (s.index[-1] - v.index[-1]).days <= 7:
                 iv = float(v.iloc[-1])
+        # ...else realised vol + 10 % (implied usually trades above realised).
         vol = iv if np.isfinite(iv) else rv * 1.1  # implied usually trades above realised
         out[nm] = dict(spot=float(s.iloc[-1]), date=s.index[-1], ccy=ccy, q=dy, vol=round(vol, 1),
                        vol_src=(t(f"implied ({vix.lstrip('^')} index)", f"implicite (indice {vix.lstrip('^')})")
                                 if np.isfinite(iv) else t("3M realised × 1.1 (proxy)", "réalisée 3M × 1,1 (approximation)")))
+    # Correlation of weekly returns of the three worst-of indices over one year.
     rets = pd.DataFrame({n: np.log(data.col(px, UNDERLYINGS[n][0])).resample("W-FRI").last().diff()
                          for n in WORST_OF if n in out}).dropna()
     if rets.shape[1] == 3 and len(rets) > 20:
         c = rets.iloc[-52:].corr().to_numpy()
         out["_rho"] = float(c[np.triu_indices_from(c, 1)].mean())
+    # Rate curves: US Treasuries (FRED) and euro AAA (ECB).
     out["_curves"] = {"USD": {y: data.last(fr.get(i)) for y, i in ((1, "DGS1"), (2, "DGS2"), (3, "DGS3"), (5, "DGS5"),
                                                                        (7, "DGS7"), (10, "DGS10"))},
                       "EUR": {an.TENOR_YEARS[k]: data.last(data.col(ecb, k)) for k in ecb.columns}}
     return out
 
 
+# Rate of the product's currency for its maturity, interpolated on the curve.
 def _rate(mkt: dict, ccy: str, T: float) -> float:
     if ccy == "JPY":
         return 1.25  # no free JGB curve: rough 1-10y average, see the caveat
+    # Curve points available; USD curve as a fallback.
     curve = {k: v for k, v in mkt["_curves"].get(ccy, {}).items() if np.isfinite(v)}
     if not curve:
         curve = {k: v for k, v in mkt["_curves"]["USD"].items() if np.isfinite(v)} or {1: 4.0}
@@ -275,17 +295,20 @@ def _rate(mkt: dict, ccy: str, T: float) -> float:
     return float(np.interp(T, ks, [curve[k] for k in ks]))
 
 
+# Name of the curve used, for the term sheet.
 def _rate_src(ccy: str) -> str:
     return {"USD": t("US Treasury curve", "courbe des bons du Trésor US"),
             "EUR": t("euro AAA curve (ECB)", "courbe AAA de la zone euro (BCE)"),
             "JPY": t("fixed assumption", "hypothèse fixe")}[ccy]
 
 
+# Example term sheet table.
 def _term_sheet(rows: list[tuple[str, str]]):
     ui.show(ui.html_table([t("Example term sheet", "Exemple de term sheet"), ""],
                           [[f"<b>{ui.esc(a)}</b>", b] for a, b in rows]))
 
 
+# Payoff at maturity against the final level of the underlying, with barriers and the 'hold the index' line.
 def _payoff_chart(x, y, barriers: list[tuple[float, str]], title: str, key: str):
     fig = go.Figure(go.Scatter(x=x * 100, y=y, mode="lines", line=dict(color=ui.ASSET["struct"][1], width=2.6),
                                name=t("Note", "Produit"),
@@ -305,18 +328,23 @@ def _payoff_chart(x, y, barriers: list[tuple[float, str]], title: str, key: str)
     ui.note(title)
 
 
+# 0.6 → '60%'.
 def _pct(x: float) -> str:
     return f"{x * 100:.0f}%"
 
 
+# Autocall, Phoenix, Athena, worst-of: inputs, Monte Carlo fair coupon, payoff, call probabilities, sensitivities.
 def _autocall_family(product: str, mkt: dict):
     worst = product == "Worst-of"
+    # One underlying, or the three indices of the worst-of basket.
     names = WORST_OF if worst else [st.selectbox(t("Underlying", "Sous-jacent"), [n for n in UNDERLYINGS if n in mkt],
                                                  key="sp_und")]
+    # No prices: say so.
     if any(n not in mkt for n in names):
         ui.insight("warn", t("Underlying prices unavailable.", "Cours des sous-jacents indisponibles."))
         return names
     ccy = mkt[names[0]]["ccy"] if not worst else "EUR"
+    # Product inputs: maturity, observation frequency, protection barrier, fees.
     c = st.columns(4)
     T = c[0].select_slider(t("Maturity (years)", "Maturité (années)"), [1, 2, 3, 4, 5, 6, 8, 10], value=5, key="sp_T")
     freq = c[1].selectbox(t("Observation", "Constatation"), [4, 2, 1], key="sp_freq",
@@ -324,6 +352,7 @@ def _autocall_family(product: str, mkt: dict):
                                                  1: t("Annual", "Annuelle")}[f])
     prot = c[2].slider(t("Protection barrier (%)", "Barrière de protection (%)"), 40, 100, 60, 5, key="sp_prot") / 100
     fees = c[3].slider(t("Fees / margin (%)", "Frais / marge (%)"), 0.0, 5.0, 2.0, 0.25, key="sp_fees")
+    # Autocall barrier, step-down (autocall) or coupon barrier and memory (Phoenix, worst-of), funding spread.
     c = st.columns(4)
     ac = c[0].slider(t("Autocall barrier (%)", "Barrière de rappel (%)"), 70, 120, 100, 5, key="sp_ac") / 100
     step = 0.0
@@ -335,6 +364,7 @@ def _autocall_family(product: str, mkt: dict):
     memory = product in ("Phoenix", "Worst-of") and c[2].toggle(t("Memory coupon", "Effet mémoire"), True, key="sp_mem")
     fund = c[3].slider(t("Issuer funding spread (bp)", "Spread de financement de l'émetteur (pb)"), 0, 200, 60, 10,
                        key="sp_fund") / 1e4
+    # Volatility of each underlying (pre-filled from the market) and the basket correlation.
     vols = []
     vcols = st.columns(4)
     for i, n in enumerate(names):
@@ -347,16 +377,22 @@ def _autocall_family(product: str, mkt: dict):
                                help=t("Default: average pairwise correlation of weekly returns over the last year",
                                       "Par défaut : corrélation moyenne deux à deux des rendements hebdomadaires sur "
                                       "un an"))
+    # Rate of the currency, dividend yields, simulated paths.
     r = _rate(mkt, ccy, T) / 100
     q = tuple(UNDERLYINGS[n][2] / 100 for n in names)
     times, perf = _paths(len(names), tuple(vols), rho, r, q, float(T), freq)
+    # Autocall barrier on each date (with the step-down, floored at the protection barrier).
     first_call = freq
     years_idx = np.floor((np.arange(1, len(times) + 1) - 1) / freq)
     barriers = np.maximum(ac - step * np.maximum(years_idx, 0), prot) if product == "Autocall" else np.full(len(times), ac)
+    # Phoenix pays conditional coupons; Athena accumulates them until the call.
     kind = "phoenix" if product in ("Phoenix", "Worst-of") else "athena"
+    # Expected discounted cash flows per unit of coupon, discounted at rate + funding spread.
     eng = an.autocall_engine(perf, times, r + fund, kind, barriers, cb, prot, first_call=first_call, memory=memory)
+    # Coupon that makes the note worth 100 − fees at issue.
     target = 100 - fees
     cpn = an.fair_coupon(eng, target)
+    # Result tiles: coupon, expected life, probabilities of call and of capital loss.
     ui.kpi_grid([
         ui.kpi(t("Fair coupon", "Coupon théorique"), f"{cpn:.2f}%",
                sub=t("per year, paid as per the product rules", "par an, versé selon les règles du produit"), asset="struct"),
@@ -376,6 +412,7 @@ def _autocall_family(product: str, mkt: dict):
               f"Monte Carlo, 20,000 trajectoires risque neutre : coupon qui fait valoir le produit {target:.2f}% du "
               f"nominal (prix d'émission 100 % − frais), actualisé au taux {ccy} {r * 100:.2f}% ({_rate_src(ccy)}) + "
               f"financement {fund * 1e4:.0f} bp."))
+    # Payoff at maturity (left) and call / coupon probability on each date (right).
     g1, g2 = st.columns(2)
     with g1:
         x = np.linspace(0, 1.6, 321)
@@ -409,6 +446,7 @@ def _autocall_family(product: str, mkt: dict):
                   + (" and that a coupon is paid there." if kind == "phoenix" else "."),
                   "Probabilité que le produit soit rappelé à chaque date de constatation"
                   + (" et qu'un coupon y soit versé." if kind == "phoenix" else ".")))
+    # Term sheet.
     obs = {4: t("quarterly", "trimestrielle"), 2: t("semi-annual", "semestrielle"), 1: t("annual", "annuelle")}[freq]
     if kind == "phoenix":
         coupon_txt = t(f"{cpn:.2f}% a year, paid if {'the worst' if worst else 'the index'} ≥ {_pct(cb)}"
@@ -433,12 +471,14 @@ def _autocall_family(product: str, mkt: dict):
                  (t("Market inputs", "Données de marché"),
                   f"vol {' / '.join(f'{v * 100:.1f}%' for v in vols)}, " + t("rate", "taux") + f" {r * 100:.2f}%"
                   + ((", " + t("correlation", "corrélation") + f" {rho:.2f}") if worst else ""))])
+    # What drives the coupon: volatility (left), and correlation or rate (right).
     ui.section(t("What drives the coupon", "Ce qui détermine le coupon"),
                t("Fair coupon recomputed for other volatilities" + (" and correlations." if worst else " and rates."),
                  "Coupon théorique recalculé pour d'autres volatilités"
                  + (" et corrélations." if worst else " et d'autres taux.")))
     s1, s2 = st.columns(2)
     with s1:
+        # Re-price with the volatilities scaled from 60 % to 140 %.
         vgrid = np.array([0.6, 0.8, 1.0, 1.2, 1.4])
         cps = []
         for k in vgrid:
@@ -457,6 +497,7 @@ def _autocall_family(product: str, mkt: dict):
                   "Volatilité plus élevée → le put vendu par l'investisseur vaut plus cher → coupon plus élevé (et "
                   "plus de risque)." + (" Les trois volatilités varient ensemble." if worst else "")))
     with s2:
+        # Worst-of: correlation grid; otherwise: rate ±2 %.
         if worst:
             grid = [0.2, 0.4, 0.6, 0.8, 0.95]
             xs, title = grid, t("correlation between the three indices", "corrélation entre les trois indices")
@@ -481,11 +522,14 @@ def _autocall_family(product: str, mkt: dict):
     return names
 
 
+# Underlying selector shared by the single-underlying products.
 def _underlying(mkt: dict, key: str, col) -> str:
     return col.selectbox(t("Underlying", "Sous-jacent"), [n for n in UNDERLYINGS if n in mkt], key=key)
 
 
+# Reverse convertible: high coupon, capital at risk below the barrier at maturity.
 def _reverse_convertible(mkt: dict):
+    # Inputs: underlying, maturity, barrier, fees, vol.
     c = st.columns(5)
     nm = _underlying(mkt, "rc_und", c[0])
     T = c[1].select_slider(t("Maturity (years)", "Maturité (années)"), [0.5, 1, 2, 3], value=1, key="rc_T", format_func=_num)
@@ -494,11 +538,13 @@ def _reverse_convertible(mkt: dict):
     fees = c[3].slider(t("Fees (%)", "Frais (%)"), 0.0, 3.0, 1.0, 0.25, key="rc_fees")
     vol = c[4].number_input("Vol (%)", 5.0, 80.0, float(mkt[nm]["vol"]), 0.5, key="rc_vol",
                             help=t("Default: ", "Par défaut : ") + mkt[nm]["vol_src"]) / 100
+    # Currency rate, dividend, simulated paths.
     ccy = mkt[nm]["ccy"]
     r = _rate(mkt, ccy, T) / 100
     q = UNDERLYINGS[nm][2] / 100
     freq = 4 if T >= 1 else 2
     times, perf = _paths(1, (vol,), 1.0, r, (q,), float(T), freq)
+    # Fair coupon by Monte Carlo, and the price of the ATM put for comparison.
     eng = an.reverse_convertible(perf, times, r + FUNDING, 1.0, barrier)
     cpn = an.fair_coupon(eng, 100 - fees)
     put = an.bs_price(1.0, 1.0, T, r, q, vol, "put") * 100
@@ -518,6 +564,7 @@ def _reverse_convertible(mkt: dict):
               "(funding spread 60 bp).",
               "Coupon qui valorise le produit au prix d'émission − frais : la partie obligataire paie le taux, le put "
               "vendu le reste (spread de financement 60 bp)."))
+    # Payoff and term sheet.
     x = np.linspace(0, 1.6, 321)
     y = np.where(x >= barrier, 100, 100 * x) + cpn * T
     _payoff_chart(x, y, [(barrier, t("barrier", "barrière") + f" {_pct(barrier)}")],
@@ -536,6 +583,7 @@ def _reverse_convertible(mkt: dict):
     return [nm]
 
 
+# Digital: fixed coupon paid if the final level is above a condition, capital protected.
 def _digital(mkt: dict):
     c = st.columns(5)
     nm = _underlying(mkt, "dg_und", c[0])
@@ -545,11 +593,14 @@ def _digital(mkt: dict):
     fees = c[3].slider(t("Fees (%)", "Frais (%)"), 0.0, 4.0, 1.5, 0.25, key="dg_fees")
     vol = c[4].number_input("Vol (%)", 5.0, 80.0, float(mkt[nm]["vol"]), 0.5, key="dg_vol",
                             help=t("Default: ", "Par défaut : ") + mkt[nm]["vol_src"]) / 100
+    # Rate, dividend, issuer discount factor.
     r = _rate(mkt, mkt[nm]["ccy"], T) / 100
     q = UNDERLYINGS[nm][2] / 100
     df_issuer = np.exp(-(r + FUNDING) * T)
+    # Risk-neutral probability of finishing above the condition = N(d2).
     _, d2, _, _ = an._d1d2(1.0, k, T, r, q, vol)
     prob = float(an.norm_cdf(d2))
+    # Budget = 100 − fees − zero-coupon bond; coupon = budget / (discount × probability).
     budget = 100 - fees - 100 * df_issuer
     coupon_total = budget / (df_issuer * prob) if prob > 0 else np.nan
     ui.kpi_grid([ui.kpi(t("Fair digital coupon", "Coupon digital théorique"), f"{coupon_total:.2f}%",
@@ -566,6 +617,7 @@ def _digital(mkt: dict):
               "digital paying the coupon if the condition holds.",
               "Budget restant après l'achat de l'obligation zéro-coupon (taux émetteur = taux d'État + 60 bp de "
               "financement), dépensé dans une digitale qui paie le coupon si la condition est remplie."))
+    # Payoff and term sheet.
     x = np.linspace(0, 1.6, 321)
     _payoff_chart(x, np.where(x >= k, 100 + coupon_total, 100), [(k, t("condition", "condition") + f" {_pct(k)}")],
                   t("Paid at maturity: 100 % always, plus the coupon if the final level is at or above the condition.",
@@ -581,6 +633,7 @@ def _digital(mkt: dict):
     return [nm]
 
 
+# Capital-protected note: zero-coupon bond + call option, participation = option budget / call price.
 def _capital_protected(mkt: dict):
     c = st.columns(5)
     nm = _underlying(mkt, "cp_und", c[0])
@@ -590,14 +643,18 @@ def _capital_protected(mkt: dict):
                       key="cp_cap") / 100
     vol = c[4].number_input("Vol (%)", 5.0, 80.0, float(mkt[nm]["vol"]), 0.5, key="cp_vol",
                             help=t("Default: ", "Par défaut : ") + mkt[nm]["vol_src"]) / 100
+    # Rate, dividend, fixed fees of 1.5 %.
     r = _rate(mkt, mkt[nm]["ccy"], T) / 100
     q = UNDERLYINGS[nm][2] / 100
     fees = 1.5
+    # Zero-coupon bond that returns the protected amount, and what is left for the call.
     zc = 100 * prot * np.exp(-(r + FUNDING) * T)
     budget = 100 - fees - zc
+    # ATM call, minus an out-of-the-money call if the performance is capped (call spread).
     call = an.bs_price(1.0, 1.0, T, r, q, vol, "call") * 100
     if cap > 0:
         call -= an.bs_price(1.0, 1.0 + cap, T, r, q, vol, "call") * 100
+    # Participation = budget / option price.
     part = budget / call if call > 0 else np.nan
     ui.kpi_grid([ui.kpi(t("Participation", "Participation"), f"{part * 100:.0f}%",
                         sub=t("share of the index rise paid", "part de la hausse de l'indice versée"), asset="struct"),
@@ -612,6 +669,7 @@ def _capital_protected(mkt: dict):
               "the volatility above).",
               "Participation = budget optionnel ÷ prix du call à la monnaie (Black-Scholes avec le taux du jour et la "
               "volatilité ci-dessus)."))
+    # Payoff: protection + participation × (capped) performance.
     x = np.linspace(0, 2.0, 401)
     perf = np.maximum(x - 1, 0)
     if cap > 0:
@@ -631,7 +689,9 @@ def _capital_protected(mkt: dict):
     return [nm]
 
 
+# Credit-linked note: coupon for taking the default risk of a reference entity.
 def _cln(fr: dict, mkt: dict):
+    # BBB spread as the default reference spread.
     bbb = data.last(fr.get("BAMLC0A4CBBB"))
     c = st.columns(5)
     T = c[0].select_slider(t("Maturity (years)", "Maturité (années)"), [1, 2, 3, 5, 7, 10], value=5, key="cln_T")
@@ -642,7 +702,9 @@ def _cln(fr: dict, mkt: dict):
     rec = c[2].slider(t("Recovery rate", "Taux de recouvrement"), 0.0, 0.8, 0.4, 0.05, key="cln_rec")
     fees = c[3].slider(t("Fees (%)", "Frais (%)"), 0.0, 3.0, 1.0, 0.25, key="cln_fees")
     ccy = c[4].selectbox(t("Currency", "Devise"), ["USD", "EUR"], key="cln_ccy")
+    # Rate of the chosen currency.
     r = _rate(mkt, ccy, T) / 100
+    # Solve the coupon by bisection so that the expected discounted cash flows equal 100 − fees.
     lo, hi = 0.0, 0.5
     for _ in range(60):
         mid = (lo + hi) / 2
@@ -651,6 +713,7 @@ def _cln(fr: dict, mkt: dict):
         else:
             hi = mid
     cpn = (lo + hi) / 2
+    # Value, default probability and survival curve at the fair coupon.
     v = an.cln_value(cpn, spread, rec, r, T)
     ui.kpi_grid([ui.kpi(t("Fair coupon", "Coupon théorique"), f"{cpn * 100:.2f}%",
                         sub=t(f"= {ccy} rate {r * 100:.2f}% + credit, − fees",
@@ -667,6 +730,7 @@ def _cln(fr: dict, mkt: dict):
               "recovery on default) equal the issue price minus fees.",
               "Coupon calculé pour que les flux actualisés attendus (coupons et capital sans défaut, recouvrement en "
               "cas de défaut) égalent le prix d'émission moins les frais."))
+    # Survival probability over the life of the note.
     colour = ui.ASSET["credit"][1]
     fig = go.Figure(go.Scatter(x=np.r_[0, v["times"]], y=np.r_[100, v["survival"] * 100], mode="lines",
                                line=dict(color=colour, width=2.4), fill="tozeroy", fillcolor=_rgba(colour, 0.08),
@@ -678,6 +742,7 @@ def _cln(fr: dict, mkt: dict):
     ui.note(t("Probability that the reference entity has not defaulted yet, with a flat hazard rate.",
               "Probabilité que l'entité de référence n'ait pas encore fait défaut, avec une intensité de défaut "
               "constante."))
+    # Term sheet.
     _term_sheet([(t("Reference entity", "Entité de référence"),
                   t("a BBB-rated corporate (example)", "une entreprise notée BBB (exemple)")),
                  (t("Maturity", "Maturité"), _dur(T)),
@@ -692,12 +757,15 @@ def _cln(fr: dict, mkt: dict):
                     f"le produit s'arrête et verse la valeur de recouvrement (hypothèse {_pct(rec)})"))])
 
 
+# Draw the Structured products page.
 def render():
+    # Index levels and volatility indices, Treasury curve and BBB spread, euro AAA curve.
     with st.spinner(t("Loading market data…", "Chargement des données de marché…")):
         px = data.prices(tuple(v[0] for v in UNDERLYINGS.values()) + tuple(v[3] for v in UNDERLYINGS.values() if v[3]),
                          "2y")
         fr = data.fred(("DGS1", "DGS2", "DGS3", "DGS5", "DGS7", "DGS10", "BAMLC0A4CBBB"), start="2025-01-01")
         ecb = data.ecb_curve(("1Y", "2Y", "5Y", "7Y", "10Y"))
+    # Market inputs used by every pricer.
     mkt = _market(px, fr, ecb)
     ui.page_header(t("Structured products", "Produits structurés"),
                    t("The payoffs a cross-asset sales desk distributes, how each one is built from bonds and options, "
@@ -705,6 +773,7 @@ def render():
                      "Les produits que distribue un desk de vente cross-asset, comment chacun se construit avec des "
                      "obligations et des options, et un pricer alimenté par le spot, la volatilité, les taux et la "
                      "corrélation du jour."), "struct")
+    # Product picker, then its explanation in four boxes.
     product = st.pills(t("Product", "Produit"), list(PRODUCTS), format_func=lambda p: L(PNAME[p]), default="Phoenix",
                        key="sp_product") or "Phoenix"
     info = PRODUCTS[product]
@@ -719,13 +788,16 @@ def render():
                    title=t("Risks", "Risques"))
         ui.insight("link", L(info["params"]), title=t("Market parameters that set the price",
                                                       "Paramètres de marché qui fixent le prix"))
+    # Pricer section.
     ui.section(t(f"Price a {pname.lower() if product != 'Credit-linked note' else pname} with today's market",
                  f"Pricer : {pname} avec le marché du jour"))
+    # No market data: say so and stop.
     if not {k for k in mkt if not k.startswith("_")}:
         ui.insight("warn", t("Market data unavailable: the pricer needs index levels from Yahoo Finance.",
                              "Données de marché indisponibles : le pricer a besoin des niveaux d'indices de Yahoo "
                              "Finance."))
         return
+    # Call the pricer of the chosen product.
     used = []
     if product in ("Autocall", "Phoenix", "Athena", "Worst-of"):
         used = _autocall_family(product, mkt)
@@ -737,6 +809,7 @@ def render():
         used = _capital_protected(mkt)
     else:
         _cln(fr, mkt)
+    # Caveats of the product (currency, yen rate), then the sources.
     caveat = L(CAVEATS.get(product, CAVEATS["_equity"]))
     if product == "Worst-of":
         caveat += t(" The worst-of is priced in euros with the euro curve for all three indices.",

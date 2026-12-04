@@ -63,6 +63,23 @@ Where free data stop, the app says so on the page. Examples: dealer FX volatilit
 
 Prices are cached for 15 minutes and macro series for a few hours. The *Refresh market data* button in the sidebar clears the cache.
 
+## Documentation
+
+- [REPORT.md](REPORT.md): purpose, architecture, the method behind each page, data limits, testing.
+- Code comments: every function and every step of the code carries a comment that says what it does and why.
+- `screenshots/`: screenshots of the live app (real data):
+
+| File | Page |
+|---|---|
+| `1_introduction.png` | Introduction |
+| `2_overview.png` | Overview: KPI tiles, morning read and heatmap |
+| `3_rates.png` | Rates: yield curves and the bull / bear quadrant |
+| `4_fx.png` | FX: forwards by covered interest parity and carry |
+| `5_structured.png` | Structured products: autocall pricer with its fair coupon and payoff |
+| `6_greeks.png` | Greeks & options: Greek profiles and scenario P&L |
+
+The local project copy also holds `PROMPTS.md` (log of the prompts given to the AI coding agent), `HELP_LOG.md` and `UNDERSTANDING.md` (what I understand / what remains unclear).
+
 ## Structure
 
 ```

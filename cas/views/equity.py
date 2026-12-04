@@ -1,37 +1,47 @@
 """Equity: indices, sectors and styles, single stocks, valuation, earnings, volatility, correlation."""
 
+# NumPy / pandas, Plotly and Streamlit.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+# Loaders, design system, language helpers, instrument lists.
 from cas import data, ui
 from cas.i18n import fdate, h, is_fr, t
 from cas.universe import CYCLICAL, EQUITY_INDICES, MEGA_CAPS, STYLES, US_SECTORS, name
 
+# VIX term structure: Cboe implied-vol indices from 9 days to 1 year.
 VIX_TERM = [("9D", "^VIX9D"), ("1M", "^VIX"), ("3M", "^VIX3M"), ("6M", "^VIX6M"), ("1Y", "^VIX1Y")]
 
 
+# French labels for the VIX tenors (9D → 9J, 1Y → 1A).
 def _vix_label(lab: str) -> str:
     return {"9D": "9J", "1Y": "1A"}.get(lab, lab) if is_fr() else lab
 
 
+# Global index table: last level, 1D to 1Y moves, 1M realised vol, distance from the 52-week high.
 def _index_table(px: pd.DataFrame):
     rows, groups = [], {}
+    # One group of rows per region.
     for region, items in EQUITY_INDICES.items():
         groups[len(rows)] = name(region)
         for nm, tk in items:
             s = data.col(px, tk)
             m = data.moves(s, "price")
+            # The DAX is a total-return index: say so in its name.
             label = nm + (t(" (total return)", " (dividendes réinvestis)") if tk == "^GDAXI" else "")
+            # No data: an n/a row.
             if not m:
                 rows.append([f'<span class="nm">{label}</span>'] + ["n/a"] * 8)
                 continue
+            # 52-week high and 1-month realised vol.
             hi = s.iloc[-252:].max()
             vol = data.realised_vol(s).iloc[-1]
             rows.append([f'<span class="nm">{label}</span>', ui.fmt_level(m["last"])]
                         + [ui.delta_html(m[k] / 100, "pct") for k in ("1D", "1W", "1M", "YTD", "1Y")]
                         + [f"{vol:.1f}%" if np.isfinite(vol) else "n/a", f"{(m['last'] / hi - 1) * 100:+.1f}%"])
+    # Index table and its note.
     ui.show(ui.html_table([t("Index", "Indice"), t("Last", "Dernier"), h("1D"), h("1W"), h("1M"), "YTD", h("1Y"),
                            t("Vol 1M", "Vol 1M"), t("vs 52W high", "vs plus haut 52 sem.")], rows, groups=groups))
     ui.note(t("Price indices in local currency (no dividends), except the DAX, which is a total-return index. Vol 1M = "
@@ -41,23 +51,28 @@ def _index_table(px: pd.DataFrame):
               "52 sem. » = repli par rapport au plus haut sur un an."))
 
 
+# Compare indices: each in its own panel (real levels), then the % return over the period.
 def _compare(px: pd.DataFrame):
     names = {nm: tk for items in EQUITY_INDICES.values() for nm, tk in items}
     c1, c2 = st.columns([3, 1])
+    # Indices to compare and period.
     pick = c1.multiselect(t("Indices", "Indices"), list(names), default=["S&P 500", "Euro Stoxx 50", "CAC 40", "Nikkei 225"],
                           key="eq_pick", max_selections=6)
     periods = ["3M", "6M", "1Y", "2Y"]
     per = c2.segmented_control(t("Period", "Période"), periods, format_func=h, default="1Y", key="eq_per") or "1Y"
+    # Start date of the chosen period.
     start = px.index[-1] - pd.DateOffset(months={"3M": 3, "6M": 6, "1Y": 12, "2Y": 24}[per])
     series = {nm: data.col(px, names[nm]).loc[start:] for nm in pick}
     series = {k: v for k, v in series.items() if len(v) > 1}
     if not series:
         return
+    # Small multiples: no rebasing, no dual axis.
     fig = ui.small_multiples(series, colours={nm: ui.SERIES[i % 8] for i, nm in enumerate(pick)},
                              cols=min(3, len(series)))
     ui.chart(fig, key="eq_cmp")
     ui.note(t("Each index in its own panel and its own points, so levels stay real (no rebasing to 100).",
               "Chaque indice dans son propre graphique et ses propres points : les niveaux restent réels (pas de base 100)."))
+    # Price return of each index over the period, as a sorted bar chart.
     perf = pd.Series({nm: (s.iloc[-1] / s.iloc[0] - 1) * 100 for nm, s in series.items()}).sort_values()
     fig = go.Figure(go.Bar(x=perf.values, y=perf.index, orientation="h",
                            marker=dict(color=[ui.SERIES[pick.index(nm) % 8] for nm in perf.index], cornerradius=4),
@@ -72,10 +87,12 @@ def _compare(px: pd.DataFrame):
               f"Performance sur la période choisie ({h(per)}), mêmes couleurs que les graphiques ci-dessus."))
 
 
+# US sectors: % move over the chosen horizon, cyclicals vs defensives.
 def _sectors(px: pd.DataFrame):
     hz = ["1D", "1W", "1M", "3M", "YTD", "1Y"]
     hsel = st.segmented_control(t("Horizon", "Horizon"), hz, format_func=h, default="1M", key="eq_sec_h") or "1M"
     perf = {}
+    # Move of each sector ETF over the chosen horizon.
     for nm, tk in US_SECTORS:
         m = data.moves(data.col(px, tk), "price")
         if m:
@@ -86,6 +103,7 @@ def _sectors(px: pd.DataFrame):
     s = pd.Series(perf).sort_values()
     c1, c2 = st.columns([1.6, 1])
     with c1:
+        # Cyclical sectors in the equity colour, defensives in a second colour.
         colours = [ui.ASSET["equity"][1] if nm in CYCLICAL else ui.SERIES[2] for nm in s.index]
         fig = go.Figure(go.Bar(x=s.values, y=[name(nm) for nm in s.index], orientation="h",
                                marker=dict(color=colours, cornerradius=4), text=[f"{v:+.1f}%" for v in s.values],
@@ -99,6 +117,7 @@ def _sectors(px: pd.DataFrame):
                   f"ETF sectoriels américains (SPDR), performance sur {h(hsel)} : bleu = secteurs cycliques, "
                   "vert = secteurs défensifs."))
     with c2:
+        # Average move of cyclicals vs defensives, and what the gap says about risk appetite.
         cyc = s[[nm in CYCLICAL for nm in s.index]].mean()
         dfn = s[[nm not in CYCLICAL for nm in s.index]].mean()
         gap = cyc - dfn
@@ -112,6 +131,7 @@ def _sectors(px: pd.DataFrame):
                              "cycliques (tech, finance, énergie, industrie) ont besoin de croissance ; les défensives "
                              "(consommation de base, services aux collectivités, santé) résistent dans les ralentissements."),
                    title=t("Rotation", "Rotation"))
+        # Style and factor ETFs: 1M and YTD moves.
         rows = []
         for nm, tk in STYLES:
             m = data.moves(data.col(px, tk), "price")
@@ -124,9 +144,11 @@ def _sectors(px: pd.DataFrame):
                       "paris de style classiques."))
 
 
+# S&P 500 map: 500 stocks, tile size = market cap, colour = 1-day move.
 def _constituents():
     with st.spinner(t("Downloading the 500 stocks (about 30 s the first time)…",
                       "Téléchargement des 500 actions (environ 30 s la première fois)…")):
+        # Member list (Wikipedia), then 1-day moves and market caps of every member (cached).
         cons = data.sp500_constituents()
         if cons.empty:
             ui.insight("warn", t("The S&P 500 member list (Wikipedia) is unavailable right now.",
@@ -134,15 +156,19 @@ def _constituents():
             return
         moves = data.constituent_moves(tuple(cons["ticker"]))
         caps = data.market_caps(tuple(cons["ticker"]))
+    # One table with name, sector, move and market cap.
     df = cons.set_index("ticker").join(moves).join(caps.rename("cap")).dropna(subset=["chg"])
     if df.empty:
         ui.insight("warn", t("No constituent prices downloaded.", "Aucun cours de constituant téléchargé."))
         return
+    # Missing caps get the median cap so the tile still shows.
     df["cap"] = df["cap"].fillna(df["cap"].median())
     df["chg_pct"] = df["chg"] * 100
+    # Sector totals and cap-weighted sector moves for the treemap.
     sec = df.groupby("sector")["cap"].sum()
     sec_chg = df.groupby("sector")[["chg_pct", "cap"]].apply(
         lambda g: np.average(g["chg_pct"], weights=g["cap"])).reindex(sec.index)
+    # Treemap: sectors, then stocks inside each sector.
     fig = go.Figure(go.Treemap(
         labels=list(df.index) + list(sec.index), parents=list(df["sector"]) + [""] * len(sec),
         values=list(df["cap"]) + list(sec.values), branchvalues="total",
@@ -158,6 +184,7 @@ def _constituents():
               "(blue up, red down, saturated at ±3 %). Sector names as published by S&P (GICS, in English).",
               f"Membres du S&P 500 au {fdate(df['date'].max())} : taille = capitalisation, couleur = variation du jour "
               "(bleu hausse, rouge baisse, saturée à ±3 %). Noms de secteurs tels que publiés par S&P (GICS, en anglais)."))
+    # Top 10 and bottom 10 stocks of the day.
     c1, c2 = st.columns(2)
     for colw, title, part in ((c1, t("Top 10 today", "Top 10 du jour"), df.nlargest(10, "chg")),
                               (c2, t("Bottom 10 today", "Flop 10 du jour"), df.nsmallest(10, "chg"))):
@@ -165,6 +192,7 @@ def _constituents():
                  ui.esc(r["sector"]), ui.fmt_level(r["last"]), ui.delta_html(r["chg"])] for tk, r in part.iterrows()]
         ui.show(f"<h4 style='margin:.4rem 0'>{title}</h4>"
                 + ui.html_table([t("Stock", "Action"), t("Sector", "Secteur"), t("Last", "Dernier"), h("1D")], rows), colw)
+    # Breadth = share of members that rose.
     breadth = (df["chg"] > 0).mean() * 100
     ui.insight("read", t(f"<b>{breadth:.0f}% of S&P 500 members rose</b> on the day. Breadth above 70 % = broad rally; an "
                          "index up with breadth below 50 % = a few mega caps doing the work.",
@@ -174,20 +202,24 @@ def _constituents():
                title=t("Market breadth", "Largeur du marché"))
 
 
+# Mega caps: market cap, P/E, forward P/E, P/B, dividend yield, beta, next earnings date.
 def _megacaps(px: pd.DataFrame):
     info = data.company_info(MEGA_CAPS)
     rows = []
     for tk in MEGA_CAPS:
         if tk not in info.index:
             continue
+        # Company data and 1-month / YTD moves.
         r = info.loc[tk]
         m = data.moves(data.col(px, tk), "price")
         dy = r.get("dividendYield")
+        # Yahoo gives the dividend yield either as a fraction or in %: normalise to %.
         dy = dy * 100 if isinstance(dy, float) and dy < 0.2 else dy  # Yahoo returns either 0.004 or 0.4
         earn = r.get("earnings")
         cap = r.get("marketCap")
         cap_txt = "n/a"
         if ui.isnum(cap):
+            # Market cap in trillions (English) or billions (French 'Md').
             cap_txt = t(f"{cap / 1e12:.2f} tn", f"{cap / 1e9:,.0f} Md")
         rows.append([f'<span class="nm">{tk}</span> <span class="mut">{ui.esc(str(r.get("shortName") or ""))[:22]}</span>',
                      cap_txt, ui.delta_html(m.get("1D", np.nan) / 100) if m else "n/a",
@@ -201,6 +233,7 @@ def _megacaps(px: pd.DataFrame):
     if not rows:
         ui.insight("warn", t("Company data unavailable.", "Données d'entreprises indisponibles."))
         return
+    # Valuation table and its definitions.
     ui.show(ui.html_table([t("Company", "Entreprise"), t("Mkt cap ($)", "Capitalisation ($)"), h("1D"), "YTD",
                            t("P/E trailing", "PER passé"), t("P/E forward", "PER prévisionnel"), t("P/B", "P/B"),
                            t("Div. yield", "Rendement div."), t("Beta", "Bêta"),
@@ -210,6 +243,7 @@ def _megacaps(px: pd.DataFrame):
               "Les plus grandes entreprises américaines : PER = cours ÷ bénéfice par action (passé = 12 derniers mois, "
               "prévisionnel = 12 prochains mois selon les analystes) ; bêta = sensibilité au marché ; prochains "
               "résultats = calendrier Yahoo."))
+    # Next earnings dates (the next six).
     upcoming = info["earnings"].dropna().sort_values()
     upcoming = upcoming[upcoming >= pd.Timestamp.today().normalize()].head(6)
     if len(upcoming):
@@ -222,9 +256,11 @@ def _megacaps(px: pd.DataFrame):
                    title=t("Earnings calendar", "Calendrier des résultats"))
 
 
+# Volatility: VIX term structure, implied vs realised vol, VVIX and SKEW.
 def _volatility(px: pd.DataFrame):
     c1, c2 = st.columns(2)
     with c1:
+        # VIX term structure today and one month ago.
         term = [(lab, data.last(data.col(px, tk))) for lab, tk in VIX_TERM]
         term = [x for x in term if np.isfinite(x[1])]
         month_ago = [(lab, data.value_at(data.col(px, tk), px.index[-1] - pd.DateOffset(months=1))) for lab, tk in VIX_TERM]
@@ -239,6 +275,7 @@ def _volatility(px: pd.DataFrame):
         ui.chart(fig, key="eq_vixterm")
         ui.note(t("VIX term structure: S&P 500 implied volatility for 9 days to 1 year (Cboe indices).",
                   "Structure par terme du VIX : volatilité implicite du S&P 500 de 9 jours à 1 an (indices Cboe)."))
+        # Contango (upward slope, calm) or backwardation (inverted, stress).
         if len(term) >= 2:
             short, long_ = term[0][1], term[-1][1]
             if long_ > short:
@@ -254,6 +291,7 @@ def _volatility(px: pd.DataFrame):
                                  "un signal de tension."),
                        title=t("Term structure", "Structure par terme"))
     with c2:
+        # VIX vs 1-month realised vol of the S&P 500 (two years).
         spx, vix = data.col(px, "^GSPC"), data.col(px, "^VIX")
         rv = data.realised_vol(spx).dropna()
         both = pd.concat([vix.rename(t("Implied (VIX)", "Implicite (VIX)")),
@@ -265,6 +303,7 @@ def _volatility(px: pd.DataFrame):
             ui.note(t("Implied vol (what options cost) vs realised vol (how much the index actually moved over 21 days).",
                       "Volatilité implicite (prix des options) contre volatilité réalisée (amplitude réelle de "
                       "l'indice sur 21 jours)."))
+            # Variance risk premium = implied − realised.
             vrp = both.iloc[-1, 0] - both.iloc[-1, 1]
             ui.insight("sales", t(f"Variance risk premium = VIX − realised = <b>{vrp:+.1f} pts</b>. Positive (usual) → "
                                   "options are expensive vs realised moves: sellers of vol (covered calls, autocalls) are "
@@ -274,6 +313,7 @@ def _volatility(px: pd.DataFrame):
                                   "volatilité (calls couverts, autocalls) sont rémunérés ; négative → la protection est "
                                   "bon marché au regard de la turbulence réelle."),
                        title=t("Implied vs realised", "Implicite contre réalisée"))
+    # VVIX and SKEW tiles with their 2-year percentile.
     cards = []
     for label, tk in ((t("VVIX · vol of VIX", "VVIX · vol du VIX"), "^VVIX"),
                       (t("SKEW · tail-risk demand", "SKEW · demande de protection extrême"), "^SKEW"),
@@ -291,11 +331,14 @@ def _volatility(px: pd.DataFrame):
                   "Centile = part des deux dernières années avec une valeur plus basse (90e = plus haut que 90 % des jours)."))
 
 
+# Sector correlation regime and equity risk premium.
 def _correlation_erp(px: pd.DataFrame, fr: dict):
     c1, c2 = st.columns(2)
     with c1:
+        # Daily log returns of the 11 sector ETFs.
         rets = pd.DataFrame({nm: np.log(data.col(px, tk)).diff() for nm, tk in US_SECTORS}).dropna(how="all")
         if rets.shape[1] >= 4 and len(rets) > 130:
+            # Average pairwise correlation over rolling 3-month windows, every week.
             avg = []
             for end in range(126, len(rets) + 1, 5):
                 c = rets.iloc[end - 63:end].corr().to_numpy()
@@ -316,6 +359,7 @@ def _correlation_erp(px: pd.DataFrame, fr: dict):
                                  "rapport aux options sur actions (dispersion)."),
                        title=t("Correlation regime", "Régime de corrélation"))
     with c2:
+        # Equity risk premium = earnings yield of the S&P 500 (1 / P/E) − 10-year real yield (TIPS).
         spy = data.company_info(("SPY",))
         pe = spy["trailingPE"].iloc[0] if "trailingPE" in spy and len(spy) else np.nan
         real = data.last(fr.get("DFII10"))
@@ -343,10 +387,13 @@ def _correlation_erp(px: pd.DataFrame, fr: dict):
                                  "TIPS sur FRED)."))
 
 
+# Draw the Equity page.
 def render():
+    # Every ticker needed: indices, sectors, styles, mega caps, volatility indices.
     idx_t = tuple(tk for items in EQUITY_INDICES.values() for _, tk in items)
     other = (tuple(tk for _, tk in US_SECTORS) + tuple(tk for _, tk in STYLES) + MEGA_CAPS
              + tuple(tk for _, tk in VIX_TERM) + ("^VVIX", "^SKEW", "^VXN"))
+    # Two years of daily closes and the 10-year real yield.
     with st.spinner(t("Loading equity data…", "Chargement des données actions…")):
         px = data.prices(idx_t + other, "2y")
         fr = data.fred(("DFII10",), start="2024-01-01")
@@ -356,9 +403,11 @@ def render():
                      "Indices par région, rotation sectorielle et de style, valorisation et dates de résultats des plus "
                      "grandes entreprises, régimes de volatilité et de corrélation."), "equity",
                    (t("Prices to ", "Cours au ") + fdate(px.index[-1])) if not px.empty else None)
+    # No prices: say so and stop.
     if px.empty:
         ui.insight("warn", t("Yahoo Finance prices unavailable right now.", "Cours Yahoo Finance indisponibles pour le moment."))
         return
+    # Sections: indices, comparison, sectors and styles, S&P 500 map (on demand), mega caps, volatility, correlation and ERP.
     ui.section(t("Global indices", "Indices mondiaux"))
     _index_table(px)
     ui.section(t("Compare indices", "Comparer les indices"),
@@ -370,6 +419,7 @@ def render():
                  "Où tourne l'argent : cycliques contre défensives, croissance contre value."))
     _sectors(px)
     ui.section(t("S&P 500 map, top and bottom performers", "Carte du S&P 500, meilleures et pires performances"))
+    # The 500-stock map is loaded only when switched on (it takes about 30 seconds).
     if st.toggle(t("Load the 500 constituents (about 30 s the first time, then cached)",
                    "Charger les 500 constituants (environ 30 s la première fois, puis en cache)"), key="eq_load500"):
         _constituents()

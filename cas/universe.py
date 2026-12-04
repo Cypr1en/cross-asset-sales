@@ -4,6 +4,7 @@ source  y = Yahoo Finance, f = FRED, e = ECB AAA curve tenor, b = Bank of Englan
 kind    price = % changes, rate = bp changes, level = point changes (volatility indices)
 """
 
+# Overview page: for each asset class, the instruments shown, their source and how their move is measured.
 OVERVIEW = {
     "Equities": [
         ("S&P 500", "y", "^GSPC", "equity", "price", ""),
@@ -53,6 +54,7 @@ OVERVIEW = {
     ],
 }
 
+# Equity indices of the Equity page (Yahoo tickers).
 EQUITY_INDICES = {
     "United States": [("S&P 500", "^GSPC"), ("Nasdaq 100", "^NDX"), ("Dow Jones", "^DJI"),
                       ("Russell 2000", "^RUT")],
@@ -63,30 +65,38 @@ EQUITY_INDICES = {
                   ("KOSPI", "^KS11"), ("Nifty 50", "^NSEI"), ("Bovespa", "^BVSP")],
 }
 
+# US sector ETFs (SPDR), and which sectors count as cyclical.
 US_SECTORS = [("Technology", "XLK"), ("Communication", "XLC"), ("Consumer discretionary", "XLY"),
               ("Financials", "XLF"), ("Industrials", "XLI"), ("Materials", "XLB"), ("Energy", "XLE"),
               ("Health care", "XLV"), ("Consumer staples", "XLP"), ("Utilities", "XLU"),
               ("Real estate", "XLRE")]
 CYCLICAL = {"Technology", "Communication", "Consumer discretionary", "Financials", "Industrials",
             "Materials", "Energy"}
+# Style ETFs (growth, value, momentum, quality, size).
 STYLES = [("Growth (Russell 1000 G)", "IWF"), ("Value (Russell 1000 V)", "IWD"), ("Momentum", "MTUM"),
           ("Quality", "QUAL"), ("Min volatility", "USMV"), ("Small caps", "IWM"), ("Equal weight S&P", "RSP")]
+# Largest US companies, used for valuations and earnings dates.
 MEGA_CAPS = ("NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "AVGO", "TSLA", "BRK-B", "JPM",
              "LLY", "V", "WMT", "XOM", "ORCL")
 
+# US Treasury constant-maturity yields on FRED, by tenor.
 UST = [("1M", "DGS1MO"), ("3M", "DGS3MO"), ("6M", "DGS6MO"), ("1Y", "DGS1"), ("2Y", "DGS2"), ("3Y", "DGS3"),
        ("5Y", "DGS5"), ("7Y", "DGS7"), ("10Y", "DGS10"), ("20Y", "DGS20"), ("30Y", "DGS30")]
+# OECD monthly 10-year government yields (no free daily source per country).
 OECD_10Y = [("United States", "IRLTLT01USM156N"), ("Germany (Bund)", "IRLTLT01DEM156N"),
             ("France (OAT)", "IRLTLT01FRM156N"), ("Italy (BTP)", "IRLTLT01ITM156N"),
             ("Spain (Bonos)", "IRLTLT01ESM156N"), ("United Kingdom (Gilt)", "IRLTLT01GBM156N"),
             ("Japan (JGB)", "IRLTLT01JPM156N"), ("Switzerland", "IRLTLT01CHM156N")]
+# UK gilt zero-coupon yields from the Bank of England (series code, maturity in years).
 GILT = [("Bank Rate", "IUDBEDR", 0.0), ("5Y", "IUDSNZC", 5.0), ("10Y", "IUDMNZC", 10.0), ("20Y", "IUDLNZC", 20.0)]
 
+# ICE BofA corporate spreads (option-adjusted) on FRED, by rating.
 CREDIT_OAS = [  # (label, FRED id, rating bucket, region)
     ("AAA", "BAMLC0A1CAAA", "IG", "US"), ("AA", "BAMLC0A2CAA", "IG", "US"), ("A", "BAMLC0A3CA", "IG", "US"),
     ("BBB", "BAMLC0A4CBBB", "IG", "US"), ("BB", "BAMLH0A1HYBB", "HY", "US"), ("B", "BAMLH0A2HYB", "HY", "US"),
     ("CCC & lower", "BAMLH0A3HYC", "HY", "US"),
 ]
+# Headline credit indices, effective yields and credit ETFs.
 CREDIT_INDICES = [("US investment grade", "BAMLC0A0CM", "IG", "US"),
                   ("US high yield", "BAMLH0A0HYM2", "HY", "US"),
                   ("Euro high yield", "BAMLHE00EHYIOAS", "HY", "Euro area"),
@@ -96,12 +106,14 @@ CREDIT_ETFS = [("LQD · US IG corporates", "LQD"), ("HYG · US high yield", "HYG
                ("EMB · EM sovereign USD", "EMB"), ("IEAC · Euro IG corporates", "IEAC.L"),
                ("IHYG · Euro high yield", "IHYG.L"), ("BKLN · US leveraged loans", "BKLN")]
 
+# Bond ETFs with an indicative duration, for the fixed-income page.
 BOND_ETFS = [("SHY", "US Treasuries 1-3Y", 2.0), ("IEI", "US Treasuries 3-7Y", 5.0),
              ("IEF", "US Treasuries 7-10Y", 10.0), ("TLT", "US Treasuries 20Y+", 20.0),
              ("TIP", "US TIPS (inflation-linked)", 10.0), ("LQD", "US IG corporates", 10.0),
              ("HYG", "US high yield", 5.0), ("EMB", "EM sovereigns (USD)", 10.0),
              ("BNDX", "Global ex-US aggregate (hedged)", 10.0)]
 
+# Commodity futures by group (energy, metals, agriculture).
 COMMODITIES = {
     "Energy": [("Brent", "BZ=F", "$/bbl"), ("WTI", "CL=F", "$/bbl"), ("Natural gas (Henry Hub)", "NG=F", "$/MMBtu"),
                ("Natural gas (TTF)", "TTF=F", "€/MWh"), ("Heating oil", "HO=F", "$/gal"), ("Gasoline RBOB", "RB=F", "$/gal")],
@@ -112,6 +124,7 @@ COMMODITIES = {
                     ("Coffee", "KC=F", "¢/lb"), ("Sugar", "SB=F", "¢/lb"), ("Cocoa", "CC=F", "$/t"),
                     ("Live cattle", "LE=F", "¢/lb")],
 }
+# Futures curves built from individual contracts (root ticker, exchange, number of months).
 FUTURES_CURVES = {  # name: (root, Yahoo exchange suffix, contracts, first month offset, unit)
     "WTI crude": ("CL", "NYM", 24, 1, "$/bbl"),
     "Brent crude": ("BZ", "NYM", 24, 2, "$/bbl"),
@@ -121,6 +134,7 @@ FUTURES_CURVES = {  # name: (root, Yahoo exchange suffix, contracts, first month
     "Corn": ("ZC", "CBT", 12, 1, "¢/bu"),
 }
 
+# Currency pairs on Yahoo, with their base and quote currency.
 FX_PAIRS = {  # pair: (Yahoo ticker, base ccy, quote ccy)
     "EUR/USD": ("EURUSD=X", "EUR", "USD"), "GBP/USD": ("GBPUSD=X", "GBP", "USD"),
     "USD/JPY": ("USDJPY=X", "USD", "JPY"), "USD/CHF": ("USDCHF=X", "USD", "CHF"),
@@ -132,15 +146,19 @@ FX_PAIRS = {  # pair: (Yahoo ticker, base ccy, quote ccy)
     "USD/TRY": ("USDTRY=X", "USD", "TRY"), "USD/INR": ("USDINR=X", "USD", "INR"),
 }
 # Currencies of the cross matrix, each as USD per unit: (Yahoo ticker, invert?)
+# Currencies of the strength matrix: how to get each one against the dollar (None = USD itself).
 MATRIX_CCY = {"USD": None, "EUR": ("EURUSD=X", False), "GBP": ("GBPUSD=X", False),
               "JPY": ("USDJPY=X", True), "CHF": ("USDCHF=X", True), "AUD": ("AUDUSD=X", False),
               "CAD": ("USDCAD=X", True), "CNH": ("USDCNH=X", True)}
 # Short-term rate per currency: BIS policy-rate area code (daily) and a fallback level in %
+# Country code of each currency's central bank in the BIS policy-rate data.
 CCY_RATE = {"USD": "US", "EUR": "XM", "GBP": "GB", "JPY": "JP", "CHF": "CH", "CAD": "CA", "AUD": "AU",
             "NZD": "NZ", "CNH": "CN", "MXN": "MX", "BRL": "BR", "ZAR": "ZA", "TRY": "TR", "INR": "IN"}
+# CurrencyShares ETFs whose options are used as FX volatility proxies.
 FX_OPTION_PROXIES = {"EUR/USD": "FXE", "USD/JPY (via JPY/USD)": "FXY", "GBP/USD": "FXB", "AUD/USD": "FXA"}
 
 # French display names (keys stay in English: they identify series in the code)
+# French names of every label above (used when the page is in French).
 FR_NAMES = {
     "Equities": "Actions", "Rates": "Taux", "Credit": "Crédit", "FX": "Change", "Commodities": "Matières premières",
     "Volatility": "Volatilité",
@@ -183,7 +201,9 @@ FR_NAMES = {
 }
 
 
+# Label in the current language (falls back to the English name).
 def name(x: str) -> str:
     """Display name in the current language."""
+    # Imported here, not at the top, to avoid a circular import with i18n.
     from cas.i18n import is_fr
     return FR_NAMES.get(x, x) if is_fr() else x

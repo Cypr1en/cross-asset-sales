@@ -1,28 +1,35 @@
 """Fixed income: bond maths (price, yield, duration, convexity, DV01), rate-shock scenarios,
 bond ETFs with their measured duration, and government vs corporate yields."""
 
+# NumPy / pandas, Plotly and Streamlit.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+# Bond maths (analytics), loaders, design system, language helpers, instrument lists.
 from cas import analytics as an
 from cas import data, ui
 from cas.i18n import h, t
 from cas.universe import BOND_ETFS, OECD_10Y, name
 
+# Treasury yield each bond ETF is regressed on to measure its duration.
 ETF_TENOR = {"SHY": "DGS2", "IEI": "DGS5", "IEF": "DGS10", "TLT": "DGS20", "TIP": "DFII10", "LQD": "DGS10",
              "HYG": "DGS5", "EMB": "DGS10", "BNDX": "DGS10"}
 
 
+# Display name of a yield series: 'UST 10Y' or 'TIPS 10Y'.
 def _tenor_name(fid: str) -> str:
     if fid == "DFII10":
         return t("TIPS 10Y", "TIPS 10 ans")
     return t(f"UST {fid[3:]}Y", f"UST {fid[3:]} ans")
 
 
+# Bond calculator: price ⇄ yield, durations, convexity, DV01, and the price–yield curve.
 def _calculator(fr: dict):
+    # Today's 10Y yield as the default coupon and yield.
     ten = data.last(fr.get("DGS10"))
+    # Inputs: coupon, maturity, coupons per year, and whether the user types a yield or a price.
     c1, c2, c3, c4 = st.columns(4)
     coupon = c1.number_input(t("Coupon (% a year)", "Coupon (% par an)"), 0.0, 20.0,
                              float(round(ten * 4) / 4) if np.isfinite(ten) else 4.0, 0.125, key="fi_cpn")
@@ -32,14 +39,17 @@ def _calculator(fr: dict):
                                "2 = Treasuries US et gilts, 1 = Bunds, OAT et la plupart des obligations en euros"))
     modes = {"y": t("Yield", "Taux"), "p": t("Price", "Prix")}
     mode = c4.segmented_control(t("Input", "Saisie"), list(modes), format_func=modes.get, default="y", key="fi_mode") or "y"
+    # Yield given: use it; price given: solve for the yield.
     if mode == "y":
         y = st.slider(t("Yield to maturity (%)", "Taux actuariel (%)"), 0.0, 15.0,
                       float(round(ten, 2)) if np.isfinite(ten) else 4.5, 0.01, key="fi_y") / 100
     else:
         p = st.slider(t("Price (per 100)", "Prix (pour 100)"), 50.0, 150.0, 100.0, 0.05, key="fi_p")
         y = an.bond_ytm(p, coupon / 100, mat, freq)
+    # Price, Macaulay and modified duration, convexity, DV01.
     r = an.bond_risk(y, coupon / 100, mat, freq)
     yrs = t(" y", " ans")
+    # Result tiles.
     ui.kpi_grid([ui.kpi(t("Price", "Prix"), f"{r['price']:.3f}", sub=t("per 100 nominal (dirty)", "prix plein pour 100 de nominal (coupon couru inclus)"),
                         asset="fi"),
                  ui.kpi(t("Yield to maturity", "Taux actuariel"), f"{y * 100:.3f}%",
@@ -56,6 +66,7 @@ def _calculator(fr: dict):
     ui.note(t("DV01 = price change for a 1 bp fall in yield; on 10 m of nominal multiply the figure shown by 1,000.",
               "DV01 = variation du prix pour une baisse de taux de 1 pb ; pour 10 M de nominal, multipliez le chiffre "
               "affiché par 1,000."))
+    # Price–yield curve for ±4 % around today: exact price, duration-only and duration + convexity approximations.
     ys = np.linspace(max(-0.01, y - 0.04), y + 0.04, 121)
     exact = [an.bond_price(v, coupon / 100, mat, freq) for v in ys]
     dy = ys - y
@@ -76,6 +87,7 @@ def _calculator(fr: dict):
               "approximation towards the true curve.",
               "Prix de cette obligation pour des taux à ±4 % autour du niveau actuel : la duration est la tangente ; "
               "la convexité rapproche l'approximation de la vraie courbe."))
+    # Asymmetry of a ±1 % move (convexity makes gains larger than losses).
     loss_up = an.bond_price(y + 0.01, coupon / 100, mat, freq) - r["price"]
     gain_dn = an.bond_price(y - 0.01, coupon / 100, mat, freq) - r["price"]
     ui.insight("read", t(f"A 1 % rise in yield costs <b>{loss_up:.2f}</b> points; a 1 % fall gains <b>{gain_dn:+.2f}</b>. "
@@ -88,9 +100,11 @@ def _calculator(fr: dict):
                title=t("Convexity in one sentence", "La convexité en une phrase"))
 
 
+# Parallel shift and twist applied to par Treasuries (2Y to 30Y).
 def _scenario(fr: dict):
     bench = [(t("US 2Y", "US 2 ans"), "DGS2", 2), (t("US 5Y", "US 5 ans"), "DGS5", 5),
              (t("US 10Y", "US 10 ans"), "DGS10", 10), (t("US 30Y", "US 30 ans"), "DGS30", 30)]
+    # Shock inputs: parallel shift and extra move of the 30Y vs the 2Y.
     c1, c2 = st.columns([1.2, 1])
     shift = c1.slider(t("Parallel shift of all yields (bp)", "Translation parallèle de tous les taux (pb)"), -200, 200, 50,
                       5, key="fi_shift")
@@ -98,21 +112,27 @@ def _scenario(fr: dict):
                         "Torsion : mouvement additionnel du 30 ans par rapport au 2 ans (pb, + = pentification)"),
                       -100, 100, 0, 5, key="fi_twist")
     rows, bars = [], []
+    # For each benchmark maturity...
     for nm, i, mat in bench:
         y0 = data.last(fr.get(i)) / 100
         if not np.isfinite(y0):
             continue
+        # ...yield change = shift + twist growing linearly from 0 at 2Y to the full twist at 30Y...
         dy = shift / 1e4 + twist * (mat - 2) / 28 / 1e4
+        # ...risk measures of a par bond (coupon = yield)...
         r = an.bond_risk(y0, y0, mat, 2)  # par bond: coupon = yield
+        # ...exact price change, duration-only and duration + convexity approximations.
         full = an.bond_price(y0 + dy, y0, mat, 2) / r["price"] - 1
         d_only = -r["modified"] * dy
         dc = d_only + 0.5 * r["convexity"] * dy ** 2
         rows.append([f"<b>{nm}</b>", f"{y0 * 100:.2f}%", f"{dy * 1e4:+.0f} bp", f"{r['modified']:.2f}",
                      ui.delta_html(full), ui.delta_html(d_only), ui.delta_html(dc), f"{y0 / r['modified'] * 1e4:.0f} bp"])
         bars.append((nm, full * 100))
+    # No Treasury yields: say so.
     if not rows:
         ui.insight("warn", t("Treasury yields unavailable.", "Taux des Treasuries indisponibles."))
         return
+    # Table of the three estimates, then the bar chart of the exact P&L by maturity.
     ui.show(ui.html_table([t("Par bond", "Obligation au pair"), t("Yield", "Taux"), t("Shock", "Choc"),
                            t("Mod. dur.", "Dur. mod."), t("P&L exact", "P&L exact"), t("Duration only", "Duration seule"),
                            t("Dur. + convexity", "Dur. + convexité"), t("1Y breakeven rise", "Hausse d'équilibre 1 an")], rows))
@@ -131,6 +151,7 @@ def _scenario(fr: dict):
               "P&L exact par maturité : le 30 ans bouge environ quatre fois plus que le 5 ans pour le même choc."))
 
 
+# Bond ETFs: moves, and the duration measured by regressing daily returns on daily yield changes.
 def _etfs(fr: dict, px: pd.DataFrame):
     rows = []
     for tk, desc, _ in BOND_ETFS:
@@ -138,6 +159,7 @@ def _etfs(fr: dict, px: pd.DataFrame):
         m = data.moves(s, "price")
         y = fr.get(ETF_TENOR[tk], pd.Series(dtype=float))
         dur, r2 = np.nan, np.nan
+        # Duration = −cov(return, Δyield) / var(Δyield); R² says how much of the ETF is pure rate risk.
         if len(s) > 60 and not y.empty:
             df = pd.concat([np.log(s).diff().rename("r") * 100, y.diff().rename("dy")], axis=1).dropna().iloc[-252:]
             if len(df) > 40 and df["dy"].var() > 0:
@@ -163,6 +185,7 @@ def _etfs(fr: dict, px: pd.DataFrame):
                title=t("Reading the table", "Lire le tableau"))
 
 
+# Government 10Y vs IG and HY corporate yields over three years.
 def _govt_vs_corp(fr: dict):
     cols = {t("US Treasury 10Y", "Treasury US 10 ans"): fr.get("DGS10"),
             t("US IG corporates (yield)", "Entreprises US IG (rendement)"): fr.get("BAMLC0A0CMEY"),
@@ -175,12 +198,14 @@ def _govt_vs_corp(fr: dict):
     df = df.loc[df.index >= df.index[-1] - pd.DateOffset(years=3)].dropna()
     if df.empty:
         return
+    # Darker colour for high yield.
     dark = "#9c2f5e" if ui.mode() == "classic" else "#ff4fa0"
     fig = ui.line_fig(df, colours=[ui.ASSET["rates"][1], ui.ASSET["credit"][1], dark], height=320, ysuffix="%")
     ui.chart(fig, key="fi_gvc")
     ui.note(t("All-in yields: government 10Y vs the average yield of US investment-grade and high-yield bonds.",
               "Rendements totaux : taux souverain à 10 ans contre rendement moyen des obligations d'entreprises "
               "américaines investment grade et high yield."))
+    # What these yields mean for an income-seeking client.
     last = df.iloc[-1]
     ui.insight("sales", t(f"Today an IG portfolio yields {last.iloc[1]:.2f}% and high yield {last.iloc[2]:.2f}% vs "
                           f"{last.iloc[0]:.2f}% for the 10Y Treasury. All-in yields matter for insurers and yield-seeking "
@@ -192,6 +217,7 @@ def _govt_vs_corp(fr: dict):
                title=t("Sales angle", "Angle commercial"))
 
 
+# 10Y sovereign yields since 2019 (OECD monthly averages).
 def _sovereign_history(fr: dict):
     df = pd.DataFrame({name(nm): fr[i] for nm, i in OECD_10Y if not fr[i].empty}).dropna(how="all")
     if df.empty:
@@ -204,7 +230,9 @@ def _sovereign_history(fr: dict):
               "fin des taux zéro ; le Japon et la Suisse restent les plus bas."))
 
 
+# Draw the Fixed income page.
 def render():
+    # FRED yields and bond ETF prices.
     ids = ("DGS2", "DGS5", "DGS10", "DGS20", "DGS30", "DFII10", "BAMLC0A0CMEY", "BAMLH0A0HYM2EY") + tuple(
         i for _, i in OECD_10Y)
     with st.spinner(t("Loading bond data…", "Chargement des données obligataires…")):
@@ -216,6 +244,7 @@ def render():
                      "Les mathématiques obligataires en interactif (prix, taux, duration, convexité, DV01), l'effet d'un "
                      "choc de taux sur un portefeuille, les ETF obligataires et la comparaison des rendements souverains "
                      "et d'entreprises."), "fi")
+    # Sections: calculator, rate shock, bond ETFs, government vs corporate, sovereign history.
     ui.section(t("Bond calculator", "Calculateur obligataire"),
                t("Defaults to a par bond at today's US 10Y yield; change any input.",
                  "Par défaut, une obligation au pair au taux 10 ans US du jour ; modifiez n'importe quel paramètre."))

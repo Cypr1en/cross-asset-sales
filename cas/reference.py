@@ -7,14 +7,18 @@ Live levels (policy rates, futures) come from the data sources, not from this fi
 Text fields are ("English", "Français") tuples, resolved with i18n.L().
 """
 
+# math to test for NaN, re for the news keyword patterns, date for the 'as of' stamp.
 import math
 import re
 from datetime import date
 
+# t() picks the English or French text.
 from cas.i18n import t
 
+# Date on which the central-bank facts below were checked (shown on the macro page).
 AS_OF = date(2026, 11, 24)
 
+# The five central banks: head, policy rate instrument, mandate, last decision, outlook (bilingual).
 CENTRAL_BANKS = [
     dict(key="fed", bank=("Federal Reserve", "Réserve fédérale (Fed)"), ccy="USD", area="US", head="Kevin Warsh",
          head_role=("Chair since 22 May 2026", "Président depuis le 22 mai 2026"),
@@ -77,6 +81,7 @@ CENTRAL_BANKS = [
 #   source: FRED id, or "ecb:FLOW/KEY" for the ECB Data Portal
 #   transform: yoy (12-month % change of an index), level, diff (monthly change), mom (% m/m),
 #              qoq (% q/q of a level), bn and level_k (level / 1000)
+# Region names, then the macro indicators: key, region, label, data source, transformation, unit, family.
 US, EA = ("United States", "États-Unis"), ("Euro area", "Zone euro")
 INDICATORS = [
     ("us_cpi", US, ("CPI inflation", "Inflation CPI"), "CPIAUCSL", "yoy", ("% y/y", "% sur un an"), "inflation"),
@@ -113,13 +118,17 @@ INDICATORS = [
 ]
 
 
+# Plain-language reading of the latest print (hawkish / dovish / neutral, with a sentence),
 def read_indicator(family: str, latest: float, previous: float, bank: str) -> tuple[str, str]:
     """Plain-language reading of a print: (signal, sentence). Signal is hawkish / dovish / neutral
     from the central bank's point of view (hawkish = argues for higher rates)."""
+    # No data: neutral, say so.
     if latest is None or (isinstance(latest, float) and math.isnan(latest)):
         return "neutral", t("No recent data.", "Pas de donnée récente.")
+    # Did the indicator rise or fall versus the previous print?
     ok_prev = previous is not None and not math.isnan(previous)
     up, down = ok_prev and latest > previous, ok_prev and latest < previous
+    # Inflation: well above 2 % and not slowing = hawkish; below target or easing = dovish.
     if family == "inflation":
         if latest >= 3 and not down:
             return "hawkish", t(f"Well above the 2 % target and not slowing: pressure on the {bank} to hike (or not "
@@ -145,6 +154,7 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
                                "pentification haussière (bull steepening).")
         return "neutral", t("Close to target: no pressure either way from inflation.",
                             "Proche de la cible : l'inflation ne pousse dans aucun sens.")
+    # Growth: contraction or weak growth = dovish; above potential = hawkish (thresholds for annual or quarterly rates).
     if family in ("growth", "growth_q"):
         strong, weak = (2.5, 1.0) if family == "growth" else (0.6, 0.2)
         if latest < 0:
@@ -160,6 +170,7 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
                                "Croissance faible : valeurs défensives et obligations favorisées ; assouplissement "
                                "plus probable.")
         return "neutral", t("Growth close to trend.", "Croissance proche de sa tendance.")
+    # Unemployment: rising = dovish (less wage pressure); falling = hawkish.
     if family == "unemployment":
         if up and latest - previous >= 0.2:
             return "dovish", t("Labour market loosening: less wage pressure, argues for lower rates.",
@@ -168,6 +179,7 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
             return "hawkish", t("Labour market tightening: wage pressure, argues for higher rates.",
                                 "Le marché du travail se tend : pression salariale, plaide pour des taux plus hauts.")
         return "neutral", t("Labour market broadly stable.", "Marché du travail globalement stable.")
+    # Payrolls (thousands of jobs a month): strong hiring = hawkish; weak = dovish.
     if family == "payrolls":
         if latest >= 200:
             return "hawkish", t("Strong hiring: tight labour market; yields and the dollar tend to rise on the print.",
@@ -178,6 +190,7 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
                                "Embauches faibles : crainte sur la croissance, les Treasuries montent, plus de "
                                "baisses de taux intégrées.")
         return "neutral", t("Hiring around its trend pace.", "Embauches proches de leur rythme tendanciel.")
+    # Jobless claims (thousands a week): high or rising = dovish.
     if family == "claims":
         if latest >= 260:
             return "dovish", t("Layoffs picking up: an early sign of a softer labour market.",
@@ -186,6 +199,7 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
             return "dovish", t("Claims rising from low levels: watch for a trend.",
                                "Inscriptions en hausse depuis un niveau bas : à surveiller.")
         return "neutral", t("Layoffs remain low.", "Les licenciements restent faibles.")
+    # Retail sales (% a month): strong = hawkish; negative = dovish.
     if family == "consumption":
         if latest >= 0.5:
             return "hawkish", t("Strong consumer spending: supports growth and inflation, rates up.",
@@ -194,6 +208,7 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
             return "dovish", t("Spending fell: consumers under pressure, growth at risk.",
                                "La consommation recule : ménages sous pression, croissance menacée.")
         return "neutral", t("Spending growing moderately.", "Consommation en hausse modérée.")
+    # Consumer sentiment: falling = dovish.
     if family == "sentiment":
         if up:
             return "neutral", t("Confidence improving: supports future spending.",
@@ -202,6 +217,7 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
             return "dovish", t("Confidence falling: households may cut spending.",
                                "La confiance recule : les ménages pourraient réduire leurs dépenses.")
         return "neutral", t("Confidence unchanged.", "Confiance inchangée.")
+    # Philadelphia Fed manufacturing index: above +10 expansion, below −10 contraction.
     if family == "pmi":
         if latest > 10:
             return "hawkish", t("Manufacturing expanding clearly (index above zero): cyclicals and commodities supported.",
@@ -211,22 +227,26 @@ def read_indicator(family: str, latest: float, previous: float, bank: str) -> tu
             return "dovish", t("Manufacturing contracting (index below zero): industrial slowdown.",
                                "L'industrie se contracte (indice sous zéro) : ralentissement industriel.")
         return "neutral", t("Manufacturing roughly flat (index near zero).", "Industrie à peu près stable (indice proche de zéro).")
+    # Trade balance: a widening deficit is a drag on GDP.
     if family == "trade":
         if up:
             return "neutral", t("Deficit narrowing: smaller drag on GDP.", "Le déficit se réduit : moindre frein au PIB.")
         return "neutral", t("Deficit widening: imports outpace exports, a drag on GDP growth.",
                             "Le déficit se creuse : les importations dépassent les exportations, ce qui pèse sur le PIB.")
+    # Public debt ratio: rising = more bond supply and a higher term premium.
     if family == "debt":
         if up:
             return "hawkish", t("Debt ratio rising: more bond supply, higher term premium, risk of a steeper curve.",
                                 "Ratio de dette en hausse : plus d'émissions, prime de terme plus élevée, risque de "
                                 "pentification de la courbe.")
         return "neutral", t("Debt ratio stable or falling.", "Ratio de dette stable ou en baisse.")
+    # Unknown family: no reading.
     return "neutral", ""
 
 
 # --- News rules (keywords -> theme -> asset classes, why it matters, consequences) ---------
 # Keywords are matched on the (English) headlines; texts are bilingual.
+# News themes: keyword pattern, why it matters, assets affected, usual reaction if up / down (bilingual).
 NEWS_THEMES = [
     dict(key="cb", name=("Central banks & rates", "Banques centrales et taux"), assets=["rates", "fx", "equity", "fi"],
          chart="DGS2",
@@ -360,36 +380,46 @@ NEWS_THEMES = [
          if_down=("Sell-off → deleveraging that can spill into speculative equities.",
                   "Chute → désendettement qui peut gagner les actions spéculatives.")),
 ]
+# Compile each theme's pattern once (case-insensitive).
 for _t in NEWS_THEMES:
     _t["regex"] = re.compile(_t["pattern"], re.IGNORECASE)
 
+# Words that give a headline a positive or negative tone.
 POSITIVE = re.compile(r"\b(surges?|soars?|jumps?|rises?|rall(y|ies)|gains?|beats?|record|higher|climbs?|"
                       r"strong(er)?|boosts?|rebounds?|eases?|cools?|deal|upgrades?)\b", re.IGNORECASE)
 NEGATIVE = re.compile(r"\b(falls?|drops?|slumps?|plunges?|slides?|tumbles?|miss(es)?|lower|weak(er|ens)?|"
                       r"declines?|loss(es)?|fears?|warns?|crisis|sell-?off|recession|downgrades?|escalat\w*|"
                       r"attacks?|defaults?)\b", re.IGNORECASE)
+# Central-bank feeds: always relevant.
 CB_SOURCES = {"Federal Reserve", "ECB", "Bank of England"}
 
 
 def classify(title: str, summary: str, source: str) -> dict:
     """Rule-based reading of one headline: themes (most keyword hits first, title counts double),
     asset classes, tone, importance."""
+    # Search title and summary together.
     text = f"{title} {summary}"
     scored = []
+    # Score each theme: a keyword in the title counts twice, in the summary once.
     for i, th in enumerate(NEWS_THEMES):
         hits = 2 * len(th["regex"].findall(title)) + len(th["regex"].findall(summary or ""))
         if hits:
             scored.append((-hits, i, th))
+    # Themes sorted by score (ties keep the list order).
     themes = [th for _, _, th in sorted(scored, key=lambda x: (x[0], x[1]))]
+    # A central-bank headline with no keyword still belongs to the 'central banks' theme.
     if source in CB_SOURCES and not themes:
         themes = [NEWS_THEMES[0]]
+    # Tone = which word list has more hits.
     pos, neg = len(POSITIVE.findall(text)), len(NEGATIVE.findall(text))
     tone = "positive" if pos > neg else "negative" if neg > pos else "neutral"
+    # Asset classes affected, without duplicates, in theme order.
     assets = []
     for th in themes:
         for a in th["assets"]:
             if a not in assets:
                 assets.append(a)
+    # Ranking score: more themes, central-bank source and a clear tone come first.
     score = 2 * len(themes) + (3 if source in CB_SOURCES else 0) + (1 if tone != "neutral" else 0)
     return {"themes": themes, "assets": assets, "tone": tone, "score": score}
 

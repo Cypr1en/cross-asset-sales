@@ -1,15 +1,18 @@
 """Commodities: front-month prices and performance, futures curves and calendar spreads,
 and the macro drivers (real yields, the dollar, growth)."""
 
+# NumPy / pandas, Plotly and Streamlit.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+# Loaders, design system, language helpers, instrument lists.
 from cas import data, ui
 from cas.i18n import L, fdate, h, t
 from cas.universe import COMMODITIES, FUTURES_CURVES, name
 
+# Colour slot of each commodity group, and what drives each commodity (bilingual table).
 GROUP_SLOT = {"Energy": 1, "Precious metals": 3, "Industrial metals": 0, "Agriculture": 2}
 DRIVERS = [
     (("Crude oil", "Pétrole brut"),
@@ -38,20 +41,25 @@ DRIVERS = [
 ]
 
 
+# Price table by group: last, unit, 1D to 1Y moves, 1M realised vol.
 def _table(px: pd.DataFrame):
     rows, groups = [], {}
+    # One group header row per commodity group.
     for g, items in COMMODITIES.items():
         groups[len(rows)] = name(g)
         for nm, tk, unit in items:
             s = data.col(px, tk)
             m = data.moves(s, "price")
+            # No data: an n/a row.
             if not m:
                 rows.append([f'<span class="nm">{name(nm)}</span>', "n/a", unit] + [""] * 6)
                 continue
+            # 1-month realised volatility.
             vol = data.realised_vol(s).iloc[-1]
             rows.append([f'<span class="nm">{name(nm)}</span>', ui.fmt_level(m["last"]), f'<span class="mut">{unit}</span>']
                         + [ui.delta_html(m[k] / 100) for k in ("1D", "1W", "1M", "YTD", "1Y")]
                         + [f"{vol:.0f}%" if np.isfinite(vol) else "n/a"])
+    # Table and its caveat (front-month futures roll every month).
     ui.show(ui.html_table([t("Commodity", "Matière première"), t("Last", "Dernier"), t("Unit", "Unité"), h("1D"), h("1W"),
                            h("1M"), "YTD", h("1Y"), t("Vol 1M", "Vol 1M")], rows, groups=groups))
     ui.note(t("Front-month futures (the nearest contract, rolled by Yahoo), so long-horizon changes include roll jumps; "
@@ -60,10 +68,12 @@ def _table(px: pd.DataFrame):
               "des sauts de roulement ; Vol 1M = volatilité annualisée des 21 derniers rendements quotidiens."))
 
 
+# Ranked performance over the chosen horizon, coloured by group.
 def _performance(px: pd.DataFrame):
     hz = ["1W", "1M", "3M", "YTD", "1Y"]
     hsel = st.segmented_control(t("Horizon", "Horizon"), hz, format_func=h, default="YTD", key="co_h") or "YTD"
     perf = []
+    # Move of each commodity over the horizon.
     for g, items in COMMODITIES.items():
         for nm, tk, _ in items:
             m = data.moves(data.col(px, tk), "price")
@@ -72,6 +82,7 @@ def _performance(px: pd.DataFrame):
     if not perf:
         return
     df = pd.DataFrame(perf, columns=["name", "group", "chg"]).sort_values("chg")
+    # One bar trace per group (for the legend), sorted by move.
     fig = go.Figure()
     for g in COMMODITIES:
         d = df[df["group"] == g]
@@ -89,10 +100,13 @@ def _performance(px: pd.DataFrame):
               f"Variation de prix sur {h(hsel)}, classée ; couleur = famille de matières premières."))
 
 
+# Futures curve of the chosen commodity and its calendar spreads.
 def _curves():
     sel = st.selectbox(t("Futures curve", "Courbe des futures"), list(FUTURES_CURVES), format_func=name, key="co_curve")
     root, exch, n, ahead, unit = FUTURES_CURVES[sel]
+    # Last price of each upcoming monthly contract.
     curve = data.futures_curve(root, exch, n=n, months_ahead=ahead)
+    # Fewer than three contracts: Yahoo does not have them right now.
     if len(curve) < 3:
         ui.insight("warn", t(f"Individual {sel} contracts are not available from Yahoo right now (tickers like "
                              f"{root}F27.{exch}).",
@@ -100,6 +114,7 @@ def _curves():
                              f"(tickers du type {root}F27.{exch})."))
         return
     c1, c2 = st.columns([1.5, 1])
+    # Price by delivery month.
     with c1:
         fig = go.Figure(go.Scatter(x=curve["month"], y=curve["price"], mode="lines+markers",
                                    line=dict(color=ui.ASSET["commo"][1], width=2.4), marker=dict(size=7),
@@ -112,6 +127,7 @@ def _curves():
                   f"{name(sel)} : dernier cours de chaque contrat mensuel, par mois de livraison ({len(curve)} contrats, "
                   f"cours du {fdate(curve['date'].max())})."))
     with c2:
+        # Calendar spreads M1 − M2, M1 − M3, M1 − M6, M1 − M12, in price and as annualised roll yield.
         p = curve.set_index("month")["price"]
         m1 = p.iloc[0]
         rows = []
@@ -123,6 +139,7 @@ def _curves():
         ui.note(t("Positive spread = nearby above deferred (backwardation): a long futures position earns the roll.",
                   "Spread positif = échéance proche au-dessus des suivantes (backwardation) : une position longue gagne "
                   "au roulement."))
+        # Backwardation (nearby above later months) or contango, and what it means for a long position.
         back = p.iloc[min(5, len(p) - 1)] < m1
         if back:
             txt = t("Curve in <b>backwardation</b>. Nearby contracts trade <b>above</b> later ones: the market pays for "
@@ -139,9 +156,11 @@ def _curves():
         ui.insight("read", txt, title=t("Curve shape", "Forme de la courbe"))
 
 
+# Macro drivers: gold vs real yields, copper/gold vs the 10Y yield, oil vs the dollar.
 def _drivers(px: pd.DataFrame, fr: dict):
     c1, c2 = st.columns(2)
     with c1:
+        # Gold price against the US 10Y real yield, daily over two years.
         gold, real = data.col(px, "GC=F"), fr.get("DFII10", pd.Series(dtype=float))
         df = pd.concat([gold.rename("gold"), real.rename("real")], axis=1).dropna().iloc[-504:]
         if len(df) > 30:
@@ -156,6 +175,7 @@ def _drivers(px: pd.DataFrame, fr: dict):
             ui.style(fig, height=320, xtitle=t("US 10Y real yield (%)", "Taux réel 10 ans US (%)"),
                      ytitle=t("gold ($/oz)", "or ($/oz)"), hover="closest", legend=False)
             ui.chart(fig, key="co_gold")
+            # Correlation of daily changes.
             corr = df["gold"].pct_change().corr(df["real"].diff())
             ui.note(t(f"Gold against the US real yield, daily over two years; correlation of daily changes {corr:.2f}.",
                       f"Or contre taux réel américain, données quotidiennes sur deux ans ; corrélation des variations "
@@ -168,6 +188,7 @@ def _drivers(px: pd.DataFrame, fr: dict):
                                  "d'autres acheteurs dominent (banques centrales, couverture géopolitique)."),
                        title=t("Gold and real rates", "Or et taux réels"))
     with c2:
+        # Copper / gold ratio (growth vs fear) next to the US 10Y yield, each in its own panel.
         cu, au, ten = data.col(px, "HG=F"), data.col(px, "GC=F"), fr.get("DGS10", pd.Series(dtype=float))
         ratio = (cu / au * 1000).dropna()
         a, b = t("Copper / gold ratio (×1000)", "Ratio cuivre / or (×1000)"), t("US 10Y yield (%)", "Taux 10 ans US (%)")
@@ -186,6 +207,7 @@ def _drivers(px: pd.DataFrame, fr: dict):
                                  "Le cuivre monte avec la croissance mondiale, l'or avec la peur : leur ratio suit les "
                                  "anticipations de croissance et évolue souvent avec les taux longs."),
                        title=t("Copper/gold and yields", "Cuivre/or et taux"))
+    # Brent vs the dollar index: 6-month rolling correlation of daily returns.
     oil, dxy = data.col(px, "BZ=F"), data.col(px, "DX-Y.NYB")
     if len(oil) > 130 and len(dxy) > 130:
         r = pd.concat([np.log(oil).diff(), np.log(dxy).diff()], axis=1).dropna()
@@ -201,7 +223,9 @@ def _drivers(px: pd.DataFrame, fr: dict):
                        title=t("Oil and the dollar", "Pétrole et dollar"))
 
 
+# Draw the Commodities page.
 def render():
+    # Every commodity future plus the dollar index; real and nominal 10Y yields.
     tickers = tuple(tk for items in COMMODITIES.values() for _, tk, _ in items) + ("DX-Y.NYB",)
     with st.spinner(t("Loading commodity data…", "Chargement des données de matières premières…")):
         px = data.prices(tickers, "2y")
@@ -212,9 +236,11 @@ def render():
                      "Énergie, métaux et agriculture : prix et performances, forme des courbes de futures (ce que coûte ou "
                      "rapporte le roulement) et forces macroéconomiques à l'œuvre."), "commo",
                    (t("Prices to ", "Cours au ") + fdate(px.index[-1])) if not px.empty else None)
+    # No prices: say so and stop.
     if px.empty:
         ui.insight("warn", t("Yahoo Finance prices unavailable right now.", "Cours Yahoo Finance indisponibles pour le moment."))
         return
+    # Sections: prices and performance, futures curves, macro drivers, drivers table.
     ui.section(t("Prices and performance", "Prix et performances"))
     _table(px)
     _performance(px)

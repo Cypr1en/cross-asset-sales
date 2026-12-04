@@ -1,16 +1,19 @@
 """Greeks & options: Black-Scholes Greeks you can move, scenario P&L, and the real S&P 500
 volatility surface (smile, skew, term structure, implied vs realised)."""
 
+# NumPy / pandas, Plotly and Streamlit.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+# Black-Scholes (analytics), loaders, design system, language helpers.
 from cas import analytics as an
 from cas import data, ui
 from cas.i18n import L, fdate, t
 
+# Plain-language meaning of each Greek (bilingual).
 GREEK_TEXT = {
     "delta": ("change in option price for a 1-point move in the underlying (≈ hedge ratio, ≈ probability ITM for a call)",
               "variation du prix de l'option pour un mouvement de 1 point du sous-jacent (≈ ratio de couverture, "
@@ -28,10 +31,12 @@ GREEK_TEXT = {
 }
 
 
+# '1 day' / '30 days' in the current language.
 def _days(n) -> str:
     return t(f"{n} day" + ("s" if n != 1 else ""), f"{n} jour" + ("s" if n > 1 else ""))
 
 
+# Option inputs: call or put, spot, strike, days, implied vol, rate; defaults from live S&P 500, VIX and 3M bill.
 def _setup(px: pd.DataFrame, fr: dict) -> dict:
     spot_live = data.last(data.col(px, "^GSPC"))
     vix = data.last(data.col(px, "^VIX"))
@@ -47,13 +52,18 @@ def _setup(px: pd.DataFrame, fr: dict) -> dict:
                             help=t("Default: VIX", "Par défaut : VIX"))
     r = c[5].number_input(t("Rate (%)", "Taux (%)"), -1.0, 15.0, float(round(r_live, 2)) if np.isfinite(r_live) else 4.0,
                           0.05, key="gk_r", help=t("Default: US 3-month Treasury bill", "Par défaut : bon du Trésor US à 3 mois"))
+    # All inputs in one dict (strike in points, time in years, vol and rate as decimals, dividend yield q).
     return dict(kind=kind, S=S, K=S * k_pct / 100, T=days / 365, days=days, vol=vol / 100, r=r / 100, q=0.013)
 
 
+# Price and Greeks tiles, with dollar amounts on 1 million of notional.
 def _cards(p: dict):
+    # Black-Scholes price and Greeks of the option.
     g = an.bs_greeks(p["S"], p["K"], p["T"], p["r"], p["q"], p["vol"], p["kind"])
+    # Number of index units in 1 million dollars of notional.
     notional = 1_000_000
     units = notional / p["S"]
+    # Dollar amount per 1 million of notional.
     def usd(x, per):
         return t(f"${x:,.0f} per $1m {per[0]}", f"{x:,.0f} $ pour 1 M$ {per[1]}")
 
@@ -79,19 +89,24 @@ def _cards(p: dict):
               "the position to $1 m of underlying. Hover a card for the definition.",
               "Valeurs Black-Scholes pour une option sur une unité de l'indice (rendement du dividende 1.3 %) ; les "
               "montants en $ ramènent la position à 1 M$ de sous-jacent. Survolez une carte pour la définition."))
+    # Table of what each Greek measures, in an expander.
     rows = [[f"<b>{k.capitalize()}</b>", ui.esc(L(v))] for k, v in GREEK_TEXT.items()]
     with st.expander(t("What each Greek measures", "Ce que mesure chaque grecque")):
         ui.show(ui.html_table([t("Greek", "Grecque"), t("Meaning", "Signification")], rows, wrap_cols=(1,)))
 
 
+# Price, delta, gamma, vega against the spot for three maturities, plus the payoff at expiry.
 def _profiles(p: dict):
     S0, K = p["S"], p["K"]
+    # Spot grid from −30 % to +30 %.
     spots = np.linspace(S0 * 0.7, S0 * 1.3, 241)
+    # Three maturities (chosen, a quarter of it, 1 day), without duplicates.
     mats = [(p["T"], _days(p["days"])), (max(p["T"] / 4, 2 / 365), _days(max(p["days"] // 4, 2))), (2 / 365, _days(2))]
     mats = list({lab: (T, lab) for T, lab in mats}.values())
     fig = make_subplots(rows=2, cols=2, subplot_titles=[t("Price", "Prix"), "Delta", "Gamma", "Vega"],
                         horizontal_spacing=0.08, vertical_spacing=0.14)
     colours = [ui.ASSET["deriv"][1], ui.SERIES[0], ui.SERIES[6]]
+    # One line per maturity on each of the four panels.
     for (T, lab), col in zip(mats, colours):
         g = an.bs_greeks(spots, K, T, p["r"], p["q"], p["vol"], p["kind"])
         for i, (key, gname) in enumerate(zip(["price", "delta", "gamma", "vega"],
@@ -100,9 +115,11 @@ def _profiles(p: dict):
                                      line=dict(color=col, width=2),
                                      hovertemplate=f"{lab} · spot %{{x:,.0f}}: %{{y:.4f}}<extra>{gname}</extra>"),
                           row=i // 2 + 1, col=i % 2 + 1)
+    # Payoff at expiry on the price panel.
     payoff = np.maximum(spots - K, 0) if p["kind"] == "call" else np.maximum(K - spots, 0)
     fig.add_trace(go.Scatter(x=spots, y=payoff, name=t("Payoff at expiry", "Gain à l'échéance"), line=dict(color=ui.AXIS, width=1.5)),
                   row=1, col=1)
+    # Strike line on every panel.
     for r_ in (1, 2):
         for c_ in (1, 2):
             fig.add_vline(x=K, line=dict(color=ui.MUTED, width=1), row=r_, col=c_)
@@ -117,9 +134,11 @@ def _profiles(p: dict):
               "l'échéance, le delta devient une marche et le gamma un pic au strike, tandis que le vega s'éteint."))
 
 
+# Time decay (left) and value against implied vol (right).
 def _time_and_vol(p: dict):
     c1, c2 = st.columns(2)
     with c1:
+        # Value of ATM, OTM and ITM options as the days to expiry run down.
         days = np.arange(p["days"], 0, -1)
         fig = go.Figure()
         call = p["kind"] == "call"
@@ -139,6 +158,7 @@ def _time_and_vol(p: dict):
                   "Valeur de trois options avec le temps, spot et volatilité inchangés : l'option à la monnaie perd "
                   "de la valeur le plus vite dans les dernières semaines (le theta s'accélère)."))
     with c2:
+        # Option value against implied vol for the chosen maturity and for one year.
         vols = np.linspace(0.05, 0.6, 111)
         fig = go.Figure()
         for T, lab, col in ((p["T"], _days(p["days"]), ui.ASSET["deriv"][1]), (1.0, t("1 year", "1 an"), ui.SERIES[0])):
@@ -155,22 +175,28 @@ def _time_and_vol(p: dict):
                   "plus pentue pour les maturités longues."))
 
 
+# Scenario: spot, vol, rate and time move together; exact P&L vs the Greek explanation.
 def _scenario(p: dict):
     c = st.columns(4)
+    # Shock inputs.
     ds = c[0].slider(t("Spot move (%)", "Variation du spot (%)"), -25, 25, -5, 1, key="gk_ds") / 100
     dv = c[1].slider(t("Vol move (pts)", "Variation de la vol (pts)"), -15, 25, 5, 1, key="gk_dv") / 100
     dr = c[2].slider(t("Rate move (bp)", "Variation des taux (pb)"), -150, 150, 0, 25, key="gk_dr") / 1e4
     dt = c[3].slider(t("Days passed", "Jours écoulés"), 0, max(1, p["days"] - 1), min(7, p["days"] - 1), 1, key="gk_dt")
+    # Greeks today, then the option after the shocks.
     g = {k: float(v) for k, v in an.bs_greeks(p["S"], p["K"], p["T"], p["r"], p["q"], p["vol"], p["kind"]).items()}
     S1, v1, r1, T1 = p["S"] * (1 + ds), max(p["vol"] + dv, 0.01), p["r"] + dr, max(p["T"] - dt / 365, 1 / 365)
+    # Exact P&L = new price − today's price.
     full = float(an.bs_price(S1, p["K"], T1, r1, p["q"], v1, p["kind"])) - g["price"]
     dS = p["S"] * ds
+    # Taylor expansion: delta, gamma, vega, theta, rho contributions; the rest is unexplained (higher orders).
     parts = {"Delta": g["delta"] * dS, "Gamma": 0.5 * g["gamma"] * dS ** 2, "Vega": g["vega"] * dv * 100,
              "Theta": g["theta"] * dt, "Rho": g["rho"] * dr * 100}
     approx = sum(parts.values())
     parts[t("Unexplained", "Non expliqué")] = full - approx
     c1, c2 = st.columns([1.2, 1])
     with c1:
+        # Waterfall from each Greek to the total P&L.
         fig = go.Figure(go.Waterfall(x=list(parts) + [t("Total P&L", "P&L total")], y=list(parts.values()) + [full],
                                      measure=["relative"] * len(parts) + ["total"],
                                      increasing=dict(marker=dict(color=ui.SERIES[0])),
@@ -187,6 +213,7 @@ def _scenario(p: dict):
                   "revalorisation exacte ; « non expliqué » = effets d'ordre supérieur (vanna, volga, grands "
                   "mouvements)."))
     with c2:
+        # P&L grid for spot moves × vol moves after the chosen days.
         shocks_s = np.linspace(-0.2, 0.2, 9)
         shocks_v = np.linspace(-0.1, 0.1, 9)
         z = np.array([[float(an.bs_price(p["S"] * (1 + a), p["K"], T1, r1, p["q"], max(p["vol"] + b, 0.01), p["kind"]))
@@ -203,6 +230,7 @@ def _scenario(p: dict):
         ui.note(t(f"P&L of the long option for spot and vol shocks after {_days(dt)} (blue = gain, red = loss).",
                   f"P&L de l'option achetée pour des chocs de spot et de volatilité après {_days(dt)} (bleu = gain, "
                   "rouge = perte)."))
+    # How well the Greeks explain the exact P&L.
     ui.insight("read", t(f"Exact P&L {full:+,.2f} vs Greeks {approx:+,.2f}. For a long option, gamma is always a gain "
                          "and theta always a cost: owning options means paying time decay to profit from large moves. "
                          "Short-option positions (autocalls, covered calls) are the mirror image.",
@@ -213,12 +241,16 @@ def _scenario(p: dict):
                title=t("Gamma vs theta", "Gamma contre theta"))
 
 
+# Real volatility surface from live SPY option quotes.
 def _surface(px: pd.DataFrame, fr: dict):
+    # SPY chain, spot, 3M rate (4 % if missing).
     chain = data.option_chain("SPY")
     spot = data.last(data.col(px, "SPY"))
     r = data.last(fr.get("DGS3MO"))
     r = r / 100 if np.isfinite(r) else 0.04
+    # Clean smile and summary by expiry (dividend yield about 1.3 %).
     pts, summ = an.smile_from_chain(chain, spot, r, 0.013)
+    # No chain: say so.
     if summ.empty:
         ui.insight("warn", t("The SPY option chain is unavailable from Yahoo right now.",
                              "La chaîne d'options SPY est indisponible sur Yahoo pour le moment."))
@@ -226,6 +258,7 @@ def _surface(px: pd.DataFrame, fr: dict):
     c1, c2 = st.columns(2)
     with c1:
         fig = go.Figure()
+        # Smile of the first, middle and last expiries, by strike in % of spot.
         exps = summ.sort_values("days")["expiry"].tolist()
         picks = [exps[0], exps[len(exps) // 2], exps[-1]] if len(exps) >= 3 else exps
         for e, col in zip(dict.fromkeys(picks), [ui.SERIES[0], ui.ASSET["deriv"][1], ui.SERIES[6]]):
@@ -242,6 +275,7 @@ def _surface(px: pd.DataFrame, fr: dict):
                   "Volatilité implicite du SPY par strike pour trois échéances (options hors de la monnaie) : la pente "
                   "descendante est le skew actions."))
     with c2:
+        # Term structure of ATM, 25Δ put and 25Δ call vols.
         sm = summ.sort_values("days")
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=sm["days"], y=sm["atm"], name=t("ATM vol", "Vol ATM"), mode="lines+markers",
@@ -256,6 +290,7 @@ def _surface(px: pd.DataFrame, fr: dict):
         ui.note(t("Term structure: at-the-money, 25-delta put and 25-delta call implied vol by maturity.",
                   "Structure par terme : volatilité implicite à la monnaie, du put 25 delta et du call 25 delta par "
                   "maturité."))
+    # Tiles: ATM vol vs VIX vs realised vol, 25Δ skew, SKEW index.
     first = sm.iloc[min(1, len(sm) - 1)]
     spx, vix = data.col(px, "^GSPC"), data.last(data.col(px, "^VIX"))
     rv = data.realised_vol(spx).iloc[-1] if len(spx) > 30 else np.nan
@@ -274,6 +309,7 @@ def _surface(px: pd.DataFrame, fr: dict):
                  ui.kpi("Cboe SKEW", f"{skew_idx:.0f}" if np.isfinite(skew_idx) else "n/a",
                         sub=t("> 140 = heavy tail hedging", "> 140 = forte demande de couverture des extrêmes"),
                         asset="vol")], min_width=160)
+    # Why equity skew is negative.
     ui.insight("link", t("Equity skew is negative (puts dearer than calls) because markets fall faster than they rise "
                          "and investors buy crash protection. Sellers of downside (autocall and Phoenix investors via "
                          "their protection barrier) are paid this skew: a steeper skew means better coupons, but it "
@@ -286,7 +322,9 @@ def _surface(px: pd.DataFrame, fr: dict):
                title=t("Smile, skew and structured products", "Smile, skew et produits structurés"))
 
 
+# Draw the Greeks & options page.
 def render():
+    # S&P 500, VIX, SKEW, SPY and the 3M bill rate.
     with st.spinner(t("Loading market data…", "Chargement des données de marché…")):
         px = data.prices(("^GSPC", "^VIX", "^SKEW", "SPY"), "1y")
         fr = data.fred(("DGS3MO",), start="2025-01-01")
@@ -295,6 +333,7 @@ def render():
                      "read the real S&P 500 volatility surface.",
                      "Modifiez les paramètres et observez la réaction des grecques, simulez un choc de marché sur une "
                      "position optionnelle et lisez la vraie surface de volatilité du S&P 500."), "deriv")
+    # Sections: inputs and Greeks, profiles, time and vol, scenario, real surface.
     ui.section(t("Your option", "Votre option"),
                t("Defaults: an S&P 500 option at today's spot, VIX as volatility, the 3M T-bill as rate.",
                  "Par défaut : une option sur le S&P 500 au spot du jour, le VIX comme volatilité, le bon du Trésor à "

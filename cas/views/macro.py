@@ -1,5 +1,6 @@
 """Macro & central banks: who sets rates, what the market expects, what the data says."""
 
+# Dates, NumPy / pandas, Plotly and Streamlit.
 from datetime import date
 
 import numpy as np
@@ -7,20 +8,24 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+# Analytics (FOMC path), loaders, reference data, design system, language helpers.
 from cas import analytics as an
 from cas import data, reference, ui
 from cas.i18n import L, fdate, fmonth, is_fr, t
 
+# Central-bank names by BIS country code, their colour slot, and the label / colour of each signal.
 BANK_NAMES = {"US": "Fed", "XM": ("ECB", "BCE"), "GB": "BoE", "JP": ("BoJ", "BoJ"), "CH": ("SNB", "BNS")}
 BANK_SLOT = {"US": 0, "XM": 1, "GB": 2, "JP": 3, "CH": 4}
 SIGNAL_STYLE = {"hawkish": (("Hawkish", "Restrictif"), "d-dn"), "dovish": (("Dovish", "Accommodant"), "d-up"),
                 "neutral": (("Neutral", "Neutre"), "d-fl")}
 
 
+# Fixed colour per central bank, the same on every chart.
 def _bank_colour(area: str) -> str:
     return ui.SERIES[BANK_SLOT[area]]
 
 
+# Transform a raw series as the indicator table needs: YoY %, change, % change, or thousands.
 def _transform(s: pd.Series, how: str) -> pd.Series:
     s = s.dropna()
     if how == "yoy":
@@ -34,6 +39,7 @@ def _transform(s: pd.Series, how: str) -> pd.Series:
     return s
 
 
+# Label of the period a print covers: quarter, week or month, from the spacing of the dates.
 def _period(d: pd.Timestamp, s: pd.Series) -> str:
     gaps = s.dropna().index.to_series().diff().dt.days.median() if len(s.dropna()) > 3 else 30
     if gaps and gaps > 80:
@@ -43,6 +49,7 @@ def _period(d: pd.Timestamp, s: pd.Series) -> str:
     return fmonth(d)
 
 
+# Indicator source: an ECB series ('ecb:flow/key') or a FRED series already downloaded.
 def _series(source: str, fr: dict) -> pd.Series:
     if source.startswith("ecb:"):
         flow, key = source[4:].split("/", 1)
@@ -50,6 +57,7 @@ def _series(source: str, fr: dict) -> pd.Series:
     return fr.get(source, pd.Series(dtype=float))
 
 
+# Live policy rates: Fed target range and ECB deposit rate from FRED, BoE / BoJ / SNB from the BIS.
 def _live_policy(fr: dict, bis: pd.DataFrame) -> dict:
     """Current policy rate per bank (live data; the static text is the fallback)."""
     out = {}
@@ -67,12 +75,15 @@ def _live_policy(fr: dict, bis: pd.DataFrame) -> dict:
     return out
 
 
+# One card per central bank: head, live rate, last decision, next meeting with a countdown, mandate, outlook.
 def _bank_cards(live: dict):
     today = date.today()
     cols = st.columns(5)
     for colw, cb in zip(cols, reference.CENTRAL_BANKS):
+        # Next meeting date and days until it.
         nxt = next((m for m in cb["meetings"] if m >= today), None)
         days = (nxt - today).days if nxt else None
+        # Live rate if available, else the dated static value from reference.py.
         level, when = live.get(cb["key"], (cb["level"], t("static, ", "statique, ") + fdate(reference.AS_OF)))
         nxt_txt = (f"<b>{fdate(nxt)}</b> " + t(f"(in {days} days)", f"(dans {days} jours)") if nxt else
                    t("see the bank's website", "voir le site de la banque"))
@@ -90,6 +101,7 @@ def _bank_cards(live: dict):
             f'{lab(t("Outlook", "Perspectives"))} {ui.esc(L(cb["outlook"]))}</div></div>', colw)
 
 
+# Policy rates since 2023, one line per central bank, labelled at its last value.
 def _policy_history(bis: pd.DataFrame):
     keep = [a for a in BANK_NAMES if a in bis]
     if not keep:
@@ -113,9 +125,12 @@ def _policy_history(bis: pd.DataFrame):
               "est une hausse, vers le bas une baisse."))
 
 
+# FOMC path implied by 30-day fed funds futures (CME FedWatch method).
 def _fed_futures(fr: dict):
+    # Futures curve of the ZQ contracts and today's effective fed funds rate.
     curve = data.futures_curve("ZQ", "CBT", n=15, months_ahead=0)
     effr = data.last(fr.get("DFF"))
+    # No futures: fall back on Treasury bills vs the policy rate, and say so.
     if curve.empty or not np.isfinite(effr):
         bills = {k: data.last(fr.get(k)) for k in ("DGS3MO", "DGS6MO", "DGS1")}
         items = ", ".join(f"{t('bill', 'bon')} {k[3:].replace('MO', 'M')} {v:.2f}% ({(v - effr) * 100:+.0f} bp)"
@@ -127,14 +142,17 @@ def _fed_futures(fr: dict):
                              f"bons du Trésor contre le taux effectif des fed funds : {items}. Un rendement supérieur "
                              "au taux directeur signifie que le marché anticipe des hausses sur cet horizon."))
         return
+    # Implied rate of each contract month = 100 − price.
     fut = {(m.year, m.month): 100 - p for m, p in zip(curve["month"], curve["price"])}
     meetings = [m for m in reference.CENTRAL_BANKS[0]["meetings"] if m >= date.today()]
+    # Meeting-by-meeting implied rate (see analytics.fomc_path).
     path = an.fomc_path(effr, meetings, fut)
     if path.empty:
         ui.insight("warn", t("Not enough futures contracts to build the meeting-by-meeting path.",
                              "Pas assez de contrats futures pour construire la trajectoire réunion par réunion."))
         return
     c1, c2 = st.columns([1.5, 1])
+    # Left: path chart; right: table of implied rate, move and cumulative move per meeting.
     with c1:
         x = [pd.Timestamp(date.today())] + [pd.Timestamp(m) for m in path["meeting"]]
         y = [effr] + list(path["implied"])
@@ -156,6 +174,7 @@ def _fed_futures(fr: dict):
                 for m, r, mv, cum in zip(path["meeting"], path["implied"], path["move_bp"], path["cum_bp"])]
         ui.show(ui.html_table([t("FOMC", "FOMC"), t("Implied", "Implicite"), t("Move", "Variation"),
                                t("Cumul.", "Cumul"), t("Priced", "Intégré")], rows))
+    # Plain-language reading of the next meeting and of the next few.
     k = min(len(path) - 1, 3)
     first = path.iloc[0]
     ui.insight("read", t(f"For the next meeting ({fdate(first['meeting'], False)}) the market prices "
@@ -169,10 +188,12 @@ def _fed_futures(fr: dict):
                title=t("What the market expects from the Fed", "Ce que le marché attend de la Fed"))
 
 
+# Market expectations from short yields: 1-2 year yields vs the policy rate (US and euro area).
 def _proxy_table(fr: dict):
     ecb_curve = data.ecb_curve(("1Y", "2Y"))
     rows = []
     effr, dfr = data.last(fr.get("DFF")), data.last(fr.get("ECBDFR"))
+    # For each market rate: the gap to the policy rate, and whether it points to hikes or cuts.
     for label, y, base, bank in (
             (t("US 1Y Treasury bill", "Bon du Trésor US 1 an"), data.last(fr.get("DGS1")), effr, t("Fed (EFFR)", "Fed (EFFR)")),
             (t("US 2Y Treasury", "Treasury US 2 ans"), data.last(fr.get("DGS2")), effr, t("Fed (EFFR)", "Fed (EFFR)")),
@@ -196,12 +217,15 @@ def _proxy_table(fr: dict):
                   "sur cet horizon (hors prime de terme) ; inférieur, des baisses sont intégrées."))
 
 
+# Indicator table and history charts for one region.
 def _indicators(fr: dict, region: tuple):
     rows, hist = [], {}
     bank = "Fed" if region == reference.US else t("ECB", "BCE")
+    # For each indicator of the region...
     for _key, reg, label, source, how, unit, family in reference.INDICATORS:
         if reg != region:
             continue
+        # ...transform the series, then read the latest print, the previous one and the 12-period average...
         s = _transform(_series(source, fr), how).dropna()
         if s.empty:
             rows.append([f'<span class="nm">{ui.esc(L(label))}</span>', "n/a", "n/a", "", "", "",
@@ -209,18 +233,23 @@ def _indicators(fr: dict, region: tuple):
             continue
         latest, prev = float(s.iloc[-1]), float(s.iloc[-2]) if len(s) > 1 else np.nan
         avg = float(s.iloc[-13:-1].mean()) if len(s) > 13 else np.nan
+        # ...get the hawkish / dovish reading...
         sig, text = reference.read_indicator(family, latest, prev, bank)
         lab, cls = SIGNAL_STYLE[sig]
+        # ...round the change so tiny moves show as 0...
         dec = 0 if family in ("payrolls", "claims") else 1
         chg = latest - prev if np.isfinite(prev) else np.nan
         if np.isfinite(chg) and abs(chg) < 0.5 * 10 ** -dec:
             chg = 0.0
+        # ...and build the table row (label, values, change, signal, reading).
         rows.append([f'<span class="nm">{ui.esc(L(label))}</span><br><span class="mut">{ui.esc(L(unit))}</span>',
                      f"<b>{latest:,.{dec}f}</b>", f"{prev:,.{dec}f}" if np.isfinite(prev) else "n/a",
                      (f'<span class="{ui.delta_class(chg)}">{chg:+,.{dec}f}</span>' if np.isfinite(chg) else "n/a"),
                      f"{avg:,.{dec}f}" if np.isfinite(avg) else "n/a", _period(s.index[-1], s),
                      f'<span class="cas-pill {cls}">{L(lab)}</span> {ui.esc(text)}'])
+        # Keep five years of history for the small-multiples chart.
         hist[L(label)] = s.loc[s.index >= s.index[-1] - pd.DateOffset(years=5)]
+    # Indicator table, then the history charts.
     ui.show(ui.html_table([t("Indicator", "Indicateur"), t("Latest", "Dernier"), t("Previous", "Précédent"),
                            t("Change", "Variation"), t("12-period avg", "Moy. 12 périodes"), t("Period", "Période"),
                            t(f"Reading for the {bank}", f"Lecture pour la {bank}")], rows, wrap_cols=(6,)))
@@ -239,12 +268,14 @@ def _indicators(fr: dict, region: tuple):
                   "inhabituelle."))
 
 
+# Safe havens and energy: Brent, gold, Swiss franc, yen, VIX over one month.
 def _geopolitics():
     entries = [(("Brent", "Brent"), "BZ=F", "price", "commo"), (("Gold", "Or"), "GC=F", "price", "commo"),
                (("VIX", "VIX"), "^VIX", "level", "vol"), (("USD/CHF", "USD/CHF"), "USDCHF=X", "price", "fx"),
                (("USD/JPY", "USD/JPY"), "USDJPY=X", "price", "fx"), (("TTF gas", "Gaz TTF"), "TTF=F", "price", "commo")]
     px = data.prices(tuple(tk for _, tk, _, _ in entries), "1y")
     cards = []
+    # One KPI tile per market.
     for label, tk, kind, asset in entries:
         s = data.col(px, tk)
         m = data.moves(s, kind)
@@ -260,6 +291,7 @@ def _geopolitics():
                   "risk-off signature of a geopolitical shock.",
                   "Valeurs refuges et énergie sur un mois : or, CHF et JPY en hausse avec le VIX et le pétrole, c'est "
                   "la signature habituelle d'un choc géopolitique."))
+    # How geopolitical shocks usually move markets.
     ui.insight("signal", t(
         "<ul><li><b>Middle East conflict and energy shock</b>: cited by the Bank of England for its hike to 4.00 % "
         "(5 Nov 2026) and by the ECB, which sees upside risks to inflation from energy prices (29 Oct 2026).</li>"
@@ -276,6 +308,7 @@ def _geopolitics():
         "anticipée.</li></ul>"),
         title=t("Geopolitical backdrop (curated, ", "Contexte géopolitique (sélection au ") + fdate(reference.AS_OF) + ")",
         accent=ui.ASSET["commo"][1])
+    # Recent geopolitical headlines from the news feeds, if any.
     try:
         df = data.headlines()
     except Exception:
@@ -291,9 +324,12 @@ def _geopolitics():
                                "Derniers titres géopolitiques (règles de la page Actualités)"))
 
 
+# Draw the Macro & central banks page.
 def render():
+    # FRED series needed: policy rates, bills, 2Y, plus every US / euro indicator from reference.py.
     ids = ("DFEDTARU", "DFEDTARL", "DFF", "ECBDFR", "DGS3MO", "DGS6MO", "DGS1", "DGS2") + tuple(
         i[3] for i in reference.INDICATORS if not i[3].startswith("ecb:"))
+    # Download FRED and BIS data.
     with st.spinner(t("Loading macro data…", "Chargement des données macro…")):
         fr = data.fred(ids, start="2015-01-01")
         bis = data.policy_rates()
@@ -304,6 +340,7 @@ def render():
                      "données. Taux et futures sont en direct ; gouverneurs, décisions et calendriers sont des données "
                      "de référence datées."),
                    "macro", t("Reference data checked on ", "Données de référence vérifiées le ") + fdate(reference.AS_OF))
+    # Sections: central banks, policy rates, market expectations, indicators, revised-data note, geopolitics.
     ui.section(t("The five central banks that matter most for a cross-asset desk",
                  "Les cinq banques centrales qui comptent le plus pour un desk multi-actifs"))
     _bank_cards(_live_policy(fr, bis))
@@ -322,6 +359,7 @@ def render():
     ui.section(t("Economic indicators", "Indicateurs économiques"),
                t("The prints that move rate expectations, with what each one means in plain language.",
                  "Les publications qui font bouger les anticipations de taux, avec leur signification en clair."))
+    # Region switch for the indicators.
     regions = {"us": reference.US, "ea": reference.EA}
     rkey = st.segmented_control(t("Region", "Région"), list(regions), format_func=lambda k: L(regions[k]),
                                 default="us", key="macro_region") or "us"
@@ -333,6 +371,7 @@ def render():
                          "actions (surtout les valeurs de croissance) et or sous pression. Croissance en baisse → "
                          "l'inverse : les obligations montent, la courbe se pentifie, les spreads de crédit s'écartent."),
                title=t("How a print travels across assets", "Comment une publication se transmet aux autres actifs"))
+    # Revised-data caveat (look-ahead bias).
     ui.insight("warn", t("Indicator histories are the latest revised values from FRED and the ECB, not the first "
                          "prints the market saw on release day. They describe the economy well but must not be used "
                          "to test what investors knew at the time (look-ahead bias); for that, use ALFRED vintages.",

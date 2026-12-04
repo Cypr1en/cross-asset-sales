@@ -1,16 +1,19 @@
 """Overview: where every asset class stands, what moved most, and how the moves connect."""
 
+# NumPy / pandas for the numbers, Plotly for charts, Streamlit for the page.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+# Analytics (curve regime, betas), data loaders, design system, language helpers, instrument lists.
 from cas import analytics as an
 from cas import data, ui
 from cas.i18n import L, fdate, h, is_fr, t
 from cas.universe import OVERVIEW, name
 
+# Markets the user can shock in the 'if X moves' tool: catalogue label, unit, default shock, display name.
 DRIVERS = {  # key: (catalogue label, kind, default shock, unit, display name)
     "ust10": ("US 10Y", "rate", 25.0, "bp", ("US 10Y Treasury yield", "Taux 10 ans US")),
     "ust2": ("US 2Y", "rate", 25.0, "bp", ("US 2Y Treasury yield", "Taux 2 ans US")),
@@ -20,39 +23,51 @@ DRIVERS = {  # key: (catalogue label, kind, default shock, unit, display name)
     "hy": ("US HY spread (OAS)", "rate", 50.0, "bp", ("US high-yield spread", "Spread high yield US")),
     "spx": ("S&P 500", "price", -5.0, "%", ("S&P 500", "S&P 500")),
 }
+# Markets whose reaction is estimated.
 TARGETS = ["S&P 500", "Nasdaq Composite", "Euro Stoxx 50", "Nikkei 225", "US 2Y", "US 10Y",
            "US HY spread (OAS)", "Dollar index (DXY)", "EUR/USD", "USD/JPY", "Gold", "Brent", "Copper",
            "VIX (S&P 500)"]
+# Markets of the correlation matrix.
 CORR_SET = ["S&P 500", "Euro Stoxx 50", "US 10Y", "US HY spread (OAS)", "Dollar index (DXY)", "USD/JPY",
             "Gold", "Brent", "Copper", "VIX (S&P 500)"]
+# Unit shown after a move: % for prices, bp for yields and spreads, points for levels.
 UNIT = {"price": "%", "rate": " bp", "level": " pts"}
 
 
+# Every instrument of the overview catalogue, all groups together.
 def _entries():
     return [e for rows in OVERVIEW.values() for e in rows]
 
 
+# How an instrument's move is measured (price, rate or level).
 def _kind(label: str) -> str:
     return next(e[4] for e in _entries() if e[0] == label)
 
 
+# One KPI tile: last value, 1-day change, 1W and YTD moves, 3-month sparkline.
 def _card(e, s: pd.Series) -> str:
     label, _, _, asset, kind, unit = e
+    # All moves of this series (1D ... 1Y and z-scores).
     m = data.moves(s, kind)
+    # No data: an 'n/a' tile, never an invented number.
     if not m:
         return ui.kpi(name(label), "n/a", None, sub=t("no data", "pas de donnée"), asset=asset)
+    # Change shown in the pill: % for prices (as a fraction), bp or points otherwise.
     dkind = {"price": "pct", "rate": "bp", "level": "pts"}[kind]
     d1 = m["1D"] / 100 if kind == "price" else m["1D"]
     sub = (f"{h('1W')} {data.fmt_move(m['1W'], kind)} · YTD {data.fmt_move(m['YTD'], kind)}"
            f"<br>{fdate(m['date'])}")
+    # Yields shown in %, other levels with their usual decimals.
     value = ui.fmt_rate(m["last"]) if kind == "rate" else ui.fmt_level(m["last"])
     return ui.kpi(name(label), value, d1, dkind, sub=sub, asset=asset, spark=s,
                   unit=f" {unit}" if unit and kind != "rate" else "")
 
 
+# Automatic morning read: four rules applied to the weekly moves.
 def _market_read(m: dict) -> list[str]:
     """Rule-based summary; each bullet states the data it rests on."""
     out = []
+    # Rule 1: risk tone = equities up, VIX down, high-yield spreads tighter (one point each).
     spx, vix, hy = m.get("S&P 500", {}), m.get("VIX (S&P 500)", {}), m.get("US HY spread (OAS)", {})
     if spx and vix:
         score = (np.sign(spx.get("1W", 0) or 0) - np.sign(vix.get("1W", 0) or 0)
@@ -62,6 +77,7 @@ def _market_read(m: dict) -> list[str]:
         out.append(t(f"<b>Risk tone over the week: {tone}.</b> ", f"<b>Ton de la semaine : {tone}.</b> ")
                    + f"S&P 500 {data.fmt_move(spx.get('1W'), 'price')}, VIX {data.fmt_move(vix.get('1W'), 'level')} pts, "
                    + t("US high-yield spread", "spread high yield US") + f" {data.fmt_move((hy or {}).get('1W'), 'rate')}.")
+    # Rule 2: US curve regime from the weekly change of the 2Y and 10Y yields.
     two, ten = m.get("US 2Y", {}), m.get("US 10Y", {})
     if two and ten and np.isfinite(two.get("1W", np.nan)) and np.isfinite(ten.get("1W", np.nan)):
         reg = an.curve_regime(two["1W"], ten["1W"])
@@ -69,12 +85,14 @@ def _market_read(m: dict) -> list[str]:
                    + t("2Y", "2 ans") + f" {data.fmt_move(two['1W'], 'rate')}, " + t("10Y", "10 ans")
                    + f" {data.fmt_move(ten['1W'], 'rate')} " + t("over 1W", "sur 1 semaine") + "). "
                    + L(an.REGIMES[reg]))
+    # Rule 3: dollar, Brent and gold over the week.
     dxy, brent, gold = m.get("Dollar index (DXY)", {}), m.get("Brent", {}), m.get("Gold", {})
     if dxy:
         out.append(t("<b>Dollar</b> ", "<b>Dollar</b> ") + data.fmt_move(dxy.get("1W"), "price")
                    + t(" on the week; <b>Brent</b> ", " sur la semaine ; <b>Brent</b> ")
                    + data.fmt_move(brent.get("1W"), "price") + t(", <b>gold</b> ", ", <b>or</b> ")
                    + data.fmt_move(gold.get("1W"), "price") + ".")
+    # Rule 4: the biggest move relative to its own volatility (largest |z-score|).
     zs = [(k, v.get("z1W")) for k, v in m.items() if v and np.isfinite(v.get("z1W", np.nan))]
     if zs:
         k, z = max(zs, key=lambda kv: abs(kv[1]))
@@ -85,22 +103,27 @@ def _market_read(m: dict) -> list[str]:
     return out
 
 
+# Heatmap table: one row per instrument, one column per horizon.
 def _heatmap(m: dict, mode: str) -> str:
     cols = ["1D", "1W", "1M", "3M", "YTD", "1Y"]
     rows, groups = [], {}
+    # For each asset-class group (with a group header row)...
     for group, entries in OVERVIEW.items():
         groups[len(rows)] = name(group)
+        # ...for each instrument: name, last value, then one coloured cell per horizon.
         for e in entries:
             label, kind = e[0], e[4]
             mv = m.get(label) or {}
             cells = [f'<span class="nm">{ui.esc(name(label))}</span>',
                      ui.fmt_rate(mv.get("last")) if kind == "rate" else ui.fmt_level(mv.get("last"))]
             for c in cols:
+                # Colour by z-score, or (raw mode) by the move divided by a fixed typical move per unit.
                 x, z = mv.get(c, np.nan), mv.get("z" + c, np.nan)
                 if mode == "raw":
                     scale = {"price": 2.0, "rate": 15.0, "level": 3.0}[kind] * np.sqrt(
                         {"1D": 1, "1W": 5, "1M": 21, "3M": 63, "YTD": 200, "1Y": 252}[c] / 5)
                     z = x / scale if np.isfinite(x) else np.nan
+                # Cell background and tooltip.
                 bg = ui.heat_colours(z)
                 tip = "n/a" if not np.isfinite(z) else t(f"{z:+.1f} typical moves", f"{z:+.1f} mouvements typiques")
                 cells.append(f'<span style="display:block;margin:-.42rem -.65rem;padding:.42rem .65rem;'
@@ -110,7 +133,9 @@ def _heatmap(m: dict, mode: str) -> str:
                          groups=groups)
 
 
+# 'If X moves, what happens to Y': betas of daily moves, scaled by the chosen shock.
 def _sensitivity(series: dict):
+    # Three inputs: which market moves, by how much, and over which history the betas are estimated.
     c1, c2, c3 = st.columns([1.3, 1, 1])
     dkey = c1.selectbox(t("If this moves…", "Si ce marché bouge…"), list(DRIVERS),
                         format_func=lambda k: L(DRIVERS[k][4]), key="ov_driver")
@@ -121,20 +146,25 @@ def _sensitivity(series: dict):
     wins = {"1y": (250, ("1 year", "1 an")), "6m": (126, ("6 months", "6 mois")), "3m": (63, ("3 months", "3 mois"))}
     wkey = c3.selectbox(t("Estimated on", "Estimé sur"), list(wins), format_func=lambda k: L(wins[k][1]), key="ov_win")
     win, wlabel = wins[wkey][0], L(wins[wkey][1])
+    # Daily moves of the driver and of every target, in their own units.
     kinds = {e[0]: e[4] for e in _entries()}
     x = data.daily_moves(series[dlabel], dkind)
     ys = pd.DataFrame({tg: data.daily_moves(series[tg], kinds[tg]) for tg in TARGETS
                        if tg != dlabel and not series[tg].empty})
+    # Not enough data: say so.
     if x.dropna().empty or ys.empty:
         ui.insight("warn", t("Not enough data to estimate the sensitivities.",
                              "Pas assez de données pour estimer les sensibilités."))
         return
+    # Beta, correlation and R² of each target against the driver.
     b = an.betas(x, ys, window=win).dropna()
     if b.empty:
         ui.insight("warn", t("Not enough overlapping data.", "Pas assez de données communes."))
         return
+    # Expected move = beta × shock.
     b["impact"] = b["beta"] * shock
     unit = {k: UNIT[kinds[k]] for k in b.index}
+    # One panel per unit (prices in %, yields and spreads in bp, levels in points): never mixed scales.
     groups = [(u, L(tt)) for u, tt in (("%", ("Prices · % move", "Prix · variation en %")),
                                          (" bp", ("Yields & spreads · bp", "Taux et spreads · pb")),
                                          (" pts", ("Volatility · points", "Volatilité · points")))
@@ -142,6 +172,7 @@ def _sensitivity(series: dict):
     counts = [int((b.index.map(unit) == u).sum()) for u, _ in groups]
     fig = make_subplots(rows=len(groups), cols=1, row_heights=counts, vertical_spacing=0.09,
                         subplot_titles=[tt for _, tt in groups])
+    # Horizontal bars sorted by size of the impact, coloured up / down.
     for i, (u, _) in enumerate(groups, start=1):
         g = b[b.index.map(unit) == u]
         g = g.reindex(g["impact"].abs().sort_values(ascending=True).index)
@@ -153,6 +184,7 @@ def _sensitivity(series: dict):
             hovertemplate="%{y}: %{text}<br>" + t("correlation", "corrélation") + " %{customdata[0]:.2f}<extra></extra>"),
             row=i, col=1)
         ui.pad_x(fig, g["impact"], row=i, col=1)
+    # Chart style, then the chart and its reading.
     ui.style(fig, height=110 + 34 * sum(counts) + 40 * len(groups), legend=False, hover="closest")
     fig.update_xaxes(showgrid=True, gridcolor=ui.GRID, zeroline=True, zerolinecolor=ui.AXIS)
     fig.update_annotations(font=dict(size=12, color=ui.INK), x=0, xanchor="left")
@@ -165,6 +197,7 @@ def _sensitivity(series: dict):
               f"{dunit_txt}, estimée par régression des variations quotidiennes sur {wlabel} (bêta × choc) ; "
               "bleu = hausse, rouge = baisse. Les marchés européens et asiatiques ferment avant New York : leur lien "
               "le même jour avec les mouvements américains est sous-estimé."))
+    # The four tightest links (highest |correlation|) for the text box.
     top = b.reindex(b["corr"].abs().sort_values(ascending=False).index).head(4)
     strong = int((b["corr"].abs() >= 0.4).sum())
     items = ", ".join(f"<b>{ui.esc(name(k))} {v:+.2f}{unit[k]}</b>" if unit[k] == "%" else
@@ -181,13 +214,16 @@ def _sensitivity(series: dict):
                          + "les liens plus faibles sont des tendances, pas des prévisions."))
 
 
+# Correlation matrix of daily moves, and the stock–bond correlation through time.
 def _correlations(series: dict):
     kinds = {e[0]: e[4] for e in _entries()}
+    # Daily moves of the correlation set (each in its own unit).
     dm = pd.DataFrame({k: data.daily_moves(series[k], kinds[k]) for k in CORR_SET if not series[k].empty})
     if dm.shape[1] < 3:
         return
     c1, c2 = st.columns([2.2, 1])
     with c1:
+        # Last 3 months of daily moves → correlation matrix heatmap (−1 red, +1 blue).
         corr = dm.dropna(how="all").iloc[-63:].corr()
         labels = [name(k) for k in corr.columns]
         fig = go.Figure(go.Heatmap(z=corr.values, x=labels, y=labels, zmin=-1, zmax=1, colorscale=ui.DIVERGING,
@@ -203,6 +239,7 @@ def _correlations(series: dict):
                   "Corrélation des variations quotidiennes sur 3 mois (prix en %, taux et spreads en pb, VIX en "
                   "points) : bleu = évoluent ensemble, rouge = évoluent en sens inverse."))
     with c2:
+        # S&P 500 vs US 10Y: 6-month rolling correlation of daily moves.
         if "S&P 500" in dm and "US 10Y" in dm:
             pair = dm[["S&P 500", "US 10Y"]].dropna()
             roll = pair["S&P 500"].rolling(126).corr(pair["US 10Y"]).dropna()
@@ -216,6 +253,7 @@ def _correlations(series: dict):
                                          font=dict(size=12, color=ui.INK), x=0, y=0.98),
                               margin=dict(l=10, r=10, t=34, b=10))
             ui.chart(fig, key="ov_stockbond")
+            # Explain the current sign: growth-driven market (positive) or inflation / rates-driven (negative).
             cur = roll.iloc[-1] if len(roll) else np.nan
             if np.isfinite(cur):
                 if cur >= 0:
@@ -234,10 +272,13 @@ def _correlations(series: dict):
                            title=t("Stock–bond correlation", "Corrélation actions–obligations"))
 
 
+# Draw the Overview page.
 def render():
     entries = _entries()
+    # Download every instrument of the catalogue and compute its moves.
     series = data.load_catalog(entries)
     m = {e[0]: data.moves(series[e[0]], e[4]) for e in entries}
+    # Latest data date across all instruments.
     asof = max((v["date"] for v in m.values() if v), default=None)
     ui.page_header(t("Cross-asset overview", "Vue d'ensemble multi-actifs"),
                    t("Where each market stands, what moved the most, and how the moves are connected. Each figure "
@@ -245,11 +286,13 @@ def render():
                      "Où en est chaque marché, ce qui a le plus bougé et comment ces mouvements sont liés. Chaque "
                      "chiffre porte sa propre date : les sources ne clôturent pas à la même heure."),
                    "cross", (t("Latest data point: ", "Dernière donnée : ") + fdate(asof)) if asof is not None else None)
+    # Morning read box.
     bullets = _market_read(m)
     if bullets:
         ui.insight("signal", "<ul>" + "".join(f"<li>{b}</li>" for b in bullets) + "</ul>",
                    title=t("Today's market read (automatic, rule-based)", "Lecture du marché (automatique, par règles)"),
                    accent=ui.ASSET["cross"][1])
+    # KPI tiles, one section per asset class.
     for group, rows in OVERVIEW.items():
         ui.section(name(group))
         ui.kpi_grid([_card(e, series[e[0]]) for e in rows])
@@ -258,6 +301,7 @@ def render():
               "Grand chiffre = dernière clôture (taux et spreads en %) ; pastille = variation sur la veille (% pour "
               "les prix, pb pour les taux et spreads, points pour les indices de volatilité) ; courbe = 3 derniers mois."))
 
+    # Heatmap section, with the colour-mode switch.
     ui.section(t("What moved, and how unusual was it?", "Ce qui a bougé, et à quel point c'est inhabituel"),
                t("Each cell shows the change; its colour measures that change in <b>typical moves</b> (change ÷ the "
                  "asset's own daily volatility scaled to the window), so a 10 bp move in yields and a 2 % move in oil "
@@ -274,12 +318,14 @@ def render():
               "Bleu = hausse, rouge = baisse ; plus la case est foncée, plus le mouvement est inhabituel (couleur "
               "pleine ≈ 2,5 mouvements typiques). Survolez une case pour voir son z-score."))
 
+    # Sensitivity section.
     ui.section(t("If one market moves, what happens to the others?", "Si un marché bouge, que font les autres ?"),
                t("Historical sensitivities estimated from daily data: the cross-asset links a salesperson is asked "
                  "about after every big move.",
                  "Sensibilités historiques estimées sur données quotidiennes : les liens entre classes d'actifs sur "
                  "lesquels un vendeur est interrogé après chaque grand mouvement."))
     _sensitivity(series)
+    # Correlations section, then the sources.
     ui.section(t("Correlations", "Corrélations"),
                t("Which assets currently move together, and whether bonds still hedge equities.",
                  "Quels actifs évoluent ensemble en ce moment, et si les obligations couvrent encore les actions."))

@@ -1,16 +1,19 @@
 """Rates: government curves, curve moves (bull/bear, steepening/flattening), forwards,
 sovereign spreads, money markets and the real-yield / breakeven split."""
 
+# NumPy / pandas, Plotly and Streamlit.
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+# Analytics (bootstrap, forwards, curve regimes), loaders, design system, language helpers, instrument lists.
 from cas import analytics as an
 from cas import data, ui
 from cas.i18n import L, fdate, fmonth, h, is_fr, t, tenor
 from cas.universe import GILT, OECD_10Y, UST, name
 
+# Overnight reference rates: name, FRED id, currency, tenor, description (bilingual).
 OVERNIGHT = [("SOFR", "SOFR", "USD", "O/N", ("Secured (repo), New York Fed; replaced USD LIBOR",
                                              "Garanti (repo), Fed de New York ; a remplacé le LIBOR USD")),
              ("EFFR", "DFF", "USD", "O/N", ("Unsecured interbank, the Fed's operating target",
@@ -25,12 +28,15 @@ OVERNIGHT = [("SOFR", "SOFR", "USD", "O/N", ("Secured (repo), New York Fed; repl
                                                               "Au jour le jour non garanti, BCE ; a remplacé l'EONIA")),
              ("SONIA", "IUDSOIA", "GBP", "O/N", ("Unsecured overnight, Bank of England; replaced GBP LIBOR",
                                                  "Au jour le jour non garanti, Banque d'Angleterre ; a remplacé le LIBOR GBP"))]
+# Look-back horizons for curve changes.
 OFFSETS = {"1W": pd.DateOffset(weeks=1), "1M": pd.DateOffset(months=1), "3M": pd.DateOffset(months=3),
            "1Y": pd.DateOffset(years=1)}
+# Display names of the three curves.
 CURVE_NAMES = {"ust": ("US Treasuries", "Treasuries US"), "ecb": ("Euro area AAA (≈ Bund)", "Zone euro AAA (≈ Bund)"),
                "gilt": ("UK gilts (zero-coupon)", "Gilts britanniques (zéro-coupon)")}
 
 
+# French tenor labels: O/N → JJ (jour le jour), 30D → 30J.
 def _days_label(lab: str) -> str:
     """O/N and 30D in English; JJ (jour le jour) and 30J in French."""
     if not is_fr():
@@ -38,15 +44,19 @@ def _days_label(lab: str) -> str:
     return "JJ" if lab == "O/N" else lab.replace("D", "J")
 
 
+# Build the three curves as tables (dates × maturity in years).
 def _curve_frames(fr: dict) -> dict[str, pd.DataFrame]:
     """{curve key: DataFrame(date x tenor in years)}"""
     out = {}
+    # US Treasuries from FRED, one column per maturity.
     ust = pd.DataFrame({an.TENOR_YEARS[k]: fr[i] for k, i in UST if not fr[i].empty}).sort_index()
     if not ust.empty:
         out["ust"] = ust.dropna(how="all").ffill()
+    # Euro area AAA curve from the ECB.
     ecb = data.ecb_curve()
     if not ecb.empty:
         out["ecb"] = ecb.rename(columns=an.TENOR_YEARS).sort_index().ffill()
+    # UK gilt zero-coupon curve from the Bank of England (Bank Rate as a near-zero maturity).
     boe = data.boe_series(tuple(c for _, c, _ in GILT))
     if not boe.empty:
         g = boe.rename(columns={c: tt for _, c, tt in GILT}).rename(columns={0.0: 0.003})  # Bank Rate at overnight
@@ -54,6 +64,7 @@ def _curve_frames(fr: dict) -> dict[str, pd.DataFrame]:
     return out
 
 
+# Axis label of a maturity in years: O/N, 3M, 2Y (2A in French)...
 def _tenor_label(x: float) -> str:
     if x < 0.01:
         return _days_label("O/N")
@@ -62,8 +73,10 @@ def _tenor_label(x: float) -> str:
     return tenor(f"{x:g}Y")
 
 
+# Curve today vs 1W / 1M / 1Y ago (left) and the change of each maturity in bp (right).
 def _curve_chart(df: pd.DataFrame, key: str):
     lastd = df.index[-1]
+    # Dates of the four snapshots and their colours.
     snaps = {"now": (lastd, t("Today", "Aujourd'hui")), "1W": (lastd - OFFSETS["1W"], t("1 week ago", "Il y a 1 semaine")),
              "1M": (lastd - OFFSETS["1M"], t("1 month ago", "Il y a 1 mois")),
              "1Y": (lastd - OFFSETS["1Y"], t("1 year ago", "Il y a 1 an"))}
@@ -71,6 +84,7 @@ def _curve_chart(df: pd.DataFrame, key: str):
     c1, c2 = st.columns([1.5, 1])
     with c1:
         fig = go.Figure()
+        # One line per snapshot (oldest first so today is drawn on top).
         for k, (d, lab) in reversed(list(snaps.items())):
             past = df.loc[:d]
             if past.empty:
@@ -81,6 +95,7 @@ def _curve_chart(df: pd.DataFrame, key: str):
                                      marker=dict(size=7 if k == "now" else 5),
                                      customdata=[_tenor_label(x) for x in row.index],
                                      hovertemplate=f"{lab} %{{customdata}}: %{{y:.2f}}%<extra></extra>"))
+        # Log maturity axis so the short end is readable.
         ui.style(fig, height=340, ysuffix="%", hover="closest", xtitle=t("maturity (years)", "maturité (années)"))
         ticks = sorted(df.columns)
         fig.update_xaxes(type="log", tickvals=ticks, ticktext=[_tenor_label(x) for x in ticks])
@@ -90,6 +105,7 @@ def _curve_chart(df: pd.DataFrame, key: str):
                   f"{L(CURVE_NAMES[key])} : taux par maturité aujourd'hui et à trois dates antérieures (axe des "
                   "maturités en échelle logarithmique pour lire le court terme)."))
     with c2:
+        # Change over the chosen horizon, in bp, one bar per maturity.
         hz = st.segmented_control(t("Change over", "Variation sur"), list(OFFSETS), format_func=h, default="1M",
                                   key=f"rt_h_{key}") or "1M"
         ref = df.loc[:lastd - OFFSETS[hz]]
@@ -106,6 +122,7 @@ def _curve_chart(df: pd.DataFrame, key: str):
         ui.chart(fig, key=f"rt_chg_{key}")
         ui.note(t(f"Change of each maturity over {h(hz)}, in basis points (blue = yields up, red = down).",
                   f"Variation de chaque maturité sur {h(hz)}, en points de base (bleu = hausse des taux, rouge = baisse)."))
+        # Curve regime from the moves of the maturities closest to 2Y and 10Y.
         tenors = list(chg.index)
         short = min(tenors, key=lambda x: abs(x - 2)) if tenors else None
         long_ = min(tenors, key=lambda x: abs(x - 10)) if tenors else None
@@ -116,17 +133,20 @@ def _curve_chart(df: pd.DataFrame, key: str):
                                f"{L(an.REGIMES[reg])}", title=t("Curve move", "Mouvement de courbe"))
 
 
+# Bull / bear / steepener / flattener quadrant: x = average move of 2Y and 10Y, y = 10Y − 2Y move.
 def _regime_quadrant(ust: pd.DataFrame):
     if 2 not in ust or 10 not in ust:
         return
     c1, c2 = st.columns([1, 1.25])
     with c1:
+        # US 2Y and 10Y moves over 1W, 1M and 3M (one dot each).
         two, ten = ust[2].dropna(), ust[10].dropna()
         pts = []
         for hz in ("1W", "1M", "3M"):
             d2 = (two.iloc[-1] - data.value_at(two, two.index[-1] - OFFSETS[hz])) * 100
             d10 = (ten.iloc[-1] - data.value_at(ten, ten.index[-1] - OFFSETS[hz])) * 100
             pts.append((h(hz), (d2 + d10) / 2, d10 - d2, L(an.REGIME_NAMES[an.curve_regime(d2, d10)])))
+        # Symmetric axis range, the four quadrant labels, then the dots.
         lim = max(10, max(max(abs(p[1]), abs(p[2])) for p in pts) * 1.3)
         fig = go.Figure()
         for x, y, txt in ((-lim * .55, lim * .85, "Bull steepener"), (lim * .55, lim * .85, "Bear steepener"),
@@ -151,6 +171,7 @@ def _regime_quadrant(ust: pd.DataFrame):
                   "Chaque point est le mouvement de la courbe US sur 1S, 1M et 3M : à droite = taux en hausse (bear), à "
                   "gauche = en baisse (bull) ; en haut = plus pentue, en bas = plus plate."))
     with c2:
+        # Table of the regimes and what they usually mean; cross-asset reading below.
         rows = [[f"<b>{L(an.REGIME_NAMES[k])}</b>", ui.esc(L(v))] for k, v in an.REGIMES.items() if k != "Little change"]
         ui.show(ui.html_table([t("Regime", "Régime"), t("What it usually means", "Ce que cela signifie en général")],
                               rows, wrap_cols=(1,)))
@@ -164,6 +185,7 @@ def _regime_quadrant(ust: pd.DataFrame):
                    title=t("Cross-asset reading", "Lecture multi-actifs"))
 
 
+# Curve slopes over five years: 2s10s, 3m10y, 5s30s in bp, with the zero line (inversion).
 def _spreads_history(ust: pd.DataFrame):
     if not {0.25, 2, 5, 10, 30} <= set(ust.columns):
         return
@@ -180,6 +202,7 @@ def _spreads_history(ust: pd.DataFrame):
     ui.chart(fig, key="rt_spreads")
     ui.note(t("US curve slopes in basis points over five years; below zero the curve is inverted.",
               "Pentes de la courbe US en points de base sur cinq ans ; sous zéro, la courbe est inversée."))
+    # Current slopes and the last date the 2s10s was inverted.
     cur = df.iloc[-1]
     inv = df[c210] < 0
     last_inv = inv[inv].index.max() if inv.any() else None
@@ -196,16 +219,19 @@ def _spreads_history(ust: pd.DataFrame):
                title=t("Inversion", "Inversion"))
 
 
+# Zero-coupon and forward curves bootstrapped from today's Treasury par yields.
 def _forwards(ust: pd.DataFrame):
     row = ust.iloc[-1].dropna()
     row = row[row.index >= 0.5]
     if len(row) < 5:
         return
+    # Bootstrap on a half-year grid, then 1-year forward rates along the curve.
     curve = an.bootstrap_par(list(row.index), list(row.values))
     grid = curve["t"][curve["t"] <= 29]
     fwd1 = [an.forward_rate(curve, x, x + 1) for x in grid]
     c1, c2 = st.columns([1.5, 1])
     with c1:
+        # Chart: par, zero-coupon and 1-year forward curves.
         fig = go.Figure()
         fig.add_trace(go.Scatter(x=curve["t"], y=curve["par"], name=t("Par yield (market)", "Taux pair (marché)"),
                                  mode="lines", line=dict(color=ui.AXIS, width=2)))
@@ -220,6 +246,7 @@ def _forwards(ust: pd.DataFrame):
                   "Courbe des taux pairs des Treasuries, courbe zéro-coupon qui en est extraite (bootstrap) et taux à "
                   "1 an implicite pour chaque année future (trajectoire d'équilibre du marché)."))
     with c2:
+        # Table of standard forwards (1y1y, 2y3y, 5y5y, 10y10y...) vs the spot rate of the same length.
         rows = []
         for lab, t1, t2 in (("1y1y", 1, 2), ("2y1y", 2, 3), ("1y2y", 1, 3), ("2y3y", 2, 5), ("5y5y", 5, 10), ("10y10y", 10, 20)):
             f = an.forward_rate(curve, t1, t2)
@@ -238,15 +265,18 @@ def _forwards(ust: pd.DataFrame):
                               "fixe à terme."))
 
 
+# Euro sovereign 10Y yields (OECD monthly) and their spread over the Bund.
 def _sovereigns(fr: dict):
     df = pd.DataFrame({nm: fr[i] for nm, i in OECD_10Y if not fr[i].empty}).dropna(how="all")
     if df.empty or "Germany (Bund)" not in df:
         ui.insight("warn", t("OECD sovereign yields unavailable.", "Rendements souverains de l'OCDE indisponibles."))
         return
+    # Latest month and 12 months earlier.
     ff = df.ffill()
     last = ff.iloc[-1]
     prev = ff.iloc[-13] if len(ff) > 13 else ff.iloc[0]
     rows = []
+    # Yield, spread over the Bund and its 12-month change for each country.
     for nm in df.columns:
         is_de = nm.startswith("Germany")
         sp = (last[nm] - last["Germany (Bund)"]) * 100
@@ -264,6 +294,7 @@ def _sovereigns(fr: dict):
                   f"Moyennes mensuelles (OCDE via FRED), dernier mois {fmonth(df.index[-1])} : les taux quotidiens OAT, BTP "
                   "et Bund ne sont pas disponibles gratuitement."))
     with c2:
+        # Spreads over the Bund over six years (one line per country).
         sp = pd.DataFrame({f"{name(nm).split(' ')[0]} − Bund": (df[nm] - df["Germany (Bund)"]) * 100
                            for nm in ("France (OAT)", "Italy (BTP)", "Spain (Bonos)") if nm in df}).dropna()
         if sp.empty:
@@ -283,6 +314,7 @@ def _sovereigns(fr: dict):
                title=t("Why spreads matter", "Pourquoi les spreads comptent"))
 
 
+# Overnight rates (SOFR, EFFR, €STR, SONIA, SOFR averages) with 1D / 1M / 1Y changes.
 def _money_markets(fr: dict):
     rows = []
     for nm, i, ccy, ten, desc in OVERNIGHT:
@@ -296,6 +328,7 @@ def _money_markets(fr: dict):
               "floating-rate notes since the end of LIBOR).",
               "Taux sans risque au jour le jour (jambes variables des swaps OIS) et moyennes composées du SOFR "
               "(utilisées dans les prêts et les obligations à taux variable depuis la fin du LIBOR)."))
+    # What free data cannot provide (swap / OIS curves).
     ui.insight("warn", t("Swap and OIS curves (SOFR, €STR, SONIA swaps), swap spreads and swaption vols come from dealer "
                          "screens and are not free. The forward curve above is built from Treasuries and the Fed path from "
                          "fed funds futures (Macro page): the closest free proxies.",
@@ -305,6 +338,7 @@ def _money_markets(fr: dict):
                          "funds (page Macro) : les meilleures approximations gratuites."))
 
 
+# Nominal 10Y = real 10Y (TIPS) + breakeven inflation, over three years.
 def _real_vs_breakeven(fr: dict):
     cols = {t("Nominal 10Y", "Nominal 10 ans"): fr["DGS10"], t("Real 10Y (TIPS)", "Réel 10 ans (TIPS)"): fr["DFII10"],
             t("Breakeven inflation 10Y", "Inflation anticipée 10 ans"): fr["T10YIE"]}
@@ -318,6 +352,7 @@ def _real_vs_breakeven(fr: dict):
               "US 10-year, daily.",
               "Taux nominal = taux réel + inflation anticipée (le point mort d'inflation qui égalise un Treasury et un "
               "TIPS), 10 ans US, quotidien."))
+    # One-month change of each, and which one drove the nominal move.
     past = df.loc[:df.index[-1] - pd.DateOffset(months=1)]
     if past.empty:
         return
@@ -335,9 +370,12 @@ def _real_vs_breakeven(fr: dict):
                title=t("What drives the 10Y", "Ce qui fait bouger le 10 ans"))
 
 
+# Draw the Rates page.
 def render():
+    # FRED series needed: Treasury curve, OECD yields, overnight rates, TIPS and breakevens.
     ids = tuple(i for _, i in UST) + tuple(i for _, i in OECD_10Y) + tuple(o[1] for o in OVERNIGHT) + (
         "DFII10", "T10YIE", "T5YIFR", "T5YIE")
+    # Download FRED series and build the three curves.
     with st.spinner(t("Loading rates data…", "Chargement des données de taux…")):
         fr = data.fred(ids, start="2019-01-01")
         curves = _curve_frames(fr)
@@ -348,9 +386,11 @@ def render():
                      "Courbes souveraines et leurs mouvements, taux forward, spreads souverains européens, taux "
                      "monétaires et décomposition des taux entre taux réels et inflation."), "rates",
                    (t("US Treasury data to ", "Données Treasuries au ") + fdate(ust.index[-1])) if not ust.empty else None)
+    # No FRED key: say what is missing.
     if not data.fred_key():
         ui.insight("warn", t("No FRED key found: add FRED_API_KEY to .streamlit/secrets.toml (see README).",
                              "Aucune clé FRED trouvée : ajoutez FRED_API_KEY dans .streamlit/secrets.toml (voir le README)."))
+    # KPI tiles: US 2Y, 10Y, 30Y, the 2s10s slope, euro AAA and gilt 10Y.
     cards = []
     for label, i in (((t("US 2Y", "US 2 ans")), "DGS2"), (t("US 10Y", "US 10 ans"), "DGS10"), (t("US 30Y", "US 30 ans"), "DGS30"),
                      (t("US 10Y real", "US 10 ans réel"), "DFII10"), (t("10Y breakeven", "Inflation anticipée 10 ans"), "T10YIE"),
@@ -375,6 +415,7 @@ def render():
     if cards:
         ui.kpi_grid(cards, min_width=170)
 
+    # Sections: curves, regime quadrant, slopes, forwards, sovereign spreads, money markets, real yields.
     ui.section(t("Yield curves", "Courbes de taux"),
                t("Today vs one week, one month and one year ago; choose the curve.",
                  "Aujourd'hui contre il y a une semaine, un mois et un an ; choisissez la courbe."))
