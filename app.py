@@ -16,6 +16,7 @@ The FRED key is read from the FRED_API_KEY environment variable or .streamlit/se
 
 # sys and Path let Python find the cas/ package next to this file, wherever the app is launched from.
 import sys
+# Path builds file paths that work on Mac, Windows and Linux.
 from pathlib import Path
 
 # Folder that contains app.py.
@@ -46,10 +47,12 @@ st.set_page_config(page_title="Cross Asset Sales · Cyprien Ollive", page_icon="
 # First visit: take the language from the URL (?lang=en) if given, else French.
 if "lang" not in st.session_state:
     q = st.query_params.get("lang", DEFAULT_LANG)
+    # Keep the URL value only if it is a known language.
     st.session_state.lang = q if q in LANGS else DEFAULT_LANG
 # Same for the layout (?layout=terminal), else Classic.
 if "ui_mode" not in st.session_state:
     q = st.query_params.get("layout", ui.DEFAULT_MODE)
+    # Keep the URL value only if it is a known layout.
     st.session_state.ui_mode = q if q in ui.MODES else ui.DEFAULT_MODE
 # Make each switch show the current choice (needed after a page change).
 for widget, state in (("lang_w", "lang"), ("mode_w", "ui_mode")):
@@ -105,6 +108,7 @@ nav = st.navigation(pages, position="sidebar")
 with st.sidebar:
     st.segmented_control(t("Language", "Langue"), list(LANGS), format_func=LANGS.get, key="lang_w",
                          on_change=_sync, args=("lang_w", "lang"))
+    # Layout switch: Classic (light) or Terminal (dark), labels in the current language.
     st.segmented_control(t("Layout", "Mise en page"), list(ui.MODES), format_func=lambda m: ui.L(ui.MODES[m]),
                          key="mode_w", on_change=_sync, args=("mode_w", "ui_mode"))
 # Apply the CSS of the chosen layout (Classic or Terminal).
@@ -121,6 +125,7 @@ with st.sidebar:
     # The button empties every cache and reloads the page, so all data are downloaded again.
     if st.button(t("Refresh market data", "Actualiser les données"), icon=":material/refresh:", width="stretch"):
         data.clear_caches()
+        # Run the script again from the top with empty caches.
         st.rerun()
     # Text for the FRED key status (never the key itself).
     key_txt = (t("found", "trouvée") if data.fred_key() else

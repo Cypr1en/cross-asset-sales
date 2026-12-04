@@ -28,7 +28,7 @@ the "cross-asset link" and the "sales angle"; grey boxes state the limits of the
 | `cas/ui.py` | Design system: palettes, cards, tables, insight boxes, chart style |
 | `cas/views/*.py` | One file per page, each with a `render()` function |
 
-Every function and every step of the code carries a comment that says what it does and why.
+Every line of code (each function, each statement) carries a comment that says what it does and why.
 
 A page never downloads data itself: it asks `cas/data.py`, so a source can be replaced in one
 place. Every loader fails softly: a missing source shows "n/a" or a caveat box, never an error or

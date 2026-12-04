@@ -66,7 +66,7 @@ Prices are cached for 15 minutes and macro series for a few hours. The *Refresh 
 ## Documentation
 
 - [REPORT.md](REPORT.md): purpose, architecture, the method behind each page, data limits, testing.
-- Code comments: every function and every step of the code carries a comment that says what it does and why.
+- Code comments: every line of code (each function, each statement) carries a comment that says what it does and why.
 - `screenshots/`: screenshots of the live app (real data):
 
 | File | Page |

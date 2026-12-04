@@ -70,6 +70,7 @@ US_SECTORS = [("Technology", "XLK"), ("Communication", "XLC"), ("Consumer discre
               ("Financials", "XLF"), ("Industrials", "XLI"), ("Materials", "XLB"), ("Energy", "XLE"),
               ("Health care", "XLV"), ("Consumer staples", "XLP"), ("Utilities", "XLU"),
               ("Real estate", "XLRE")]
+# Sectors counted as cyclical (the others are defensive) on the Equity page.
 CYCLICAL = {"Technology", "Communication", "Consumer discretionary", "Financials", "Industrials",
             "Materials", "Energy"}
 # Style ETFs (growth, value, momentum, quality, size).
@@ -101,7 +102,9 @@ CREDIT_INDICES = [("US investment grade", "BAMLC0A0CM", "IG", "US"),
                   ("US high yield", "BAMLH0A0HYM2", "HY", "US"),
                   ("Euro high yield", "BAMLHE00EHYIOAS", "HY", "Euro area"),
                   ("EM corporates", "BAMLEMCBPIOAS", "Mixed", "Emerging markets")]
+# Effective yields (%) of the two main ICE BofA indices.
 CREDIT_YIELDS = [("US IG effective yield", "BAMLC0A0CMEY"), ("US HY effective yield", "BAMLH0A0HYM2EY")]
+# Credit ETFs (Yahoo tickers) for the price table.
 CREDIT_ETFS = [("LQD · US IG corporates", "LQD"), ("HYG · US high yield", "HYG"), ("JNK · US high yield", "JNK"),
                ("EMB · EM sovereign USD", "EMB"), ("IEAC · Euro IG corporates", "IEAC.L"),
                ("IHYG · Euro high yield", "IHYG.L"), ("BKLN · US leveraged loans", "BKLN")]
@@ -206,4 +209,5 @@ def name(x: str) -> str:
     """Display name in the current language."""
     # Imported here, not at the top, to avoid a circular import with i18n.
     from cas.i18n import is_fr
+    # French name if one exists and French is chosen, else the English label.
     return FR_NAMES.get(x, x) if is_fr() else x

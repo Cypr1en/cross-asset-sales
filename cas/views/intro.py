@@ -3,8 +3,8 @@
 # Streamlit, design system and language helper.
 import streamlit as st
 
-from cas import ui
-from cas.i18n import t
+from cas import ui  # design system
+from cas.i18n import t  # English / French text
 
 # Public LinkedIn profile.
 LINKEDIN = "https://www.linkedin.com/in/cyprien-ollive"
@@ -77,8 +77,8 @@ def render():
 
     # Profile cards: education, experience, certifications, languages.
     ui.section(t("Profile", "Profil"))
-    c = ui.pal()["SERIES"]
-    cards = [
+    c = ui.pal()["SERIES"]  # palette colours for the cards
+    cards = [  # one card each: education, experience, certifications, languages
         _card(t("Education", "Formation"), c[0], t(
             "<ul><li><b>SKEMA Business School</b>, MSc Financial Markets &amp; Investments (M2), Sophia Antipolis, "
             "2026-2027</li><li>Grande École programme; M1 CFA Track with a semester on the Raleigh campus "
@@ -104,11 +104,11 @@ def render():
             "<p>Un <b>stage de fin d'études de 6 mois</b> en salle des marchés (vente, structuration ou trading), "
             "à partir d'avril 2027.</p>")),
     ]
-    ui.show('<div class="cas-grid">' + "".join(cards) + "</div>")
+    ui.show('<div class="cas-grid">' + "".join(cards) + "</div>")  # the four profile cards
 
     # How the dashboard works: data sources, refresh, method.
     ui.section(t("How the dashboard works", "Comment fonctionne le tableau de bord"))
-    steps = [
+    steps = [  # how the dashboard works: (step title, explanation)
         (t("1 · Data", "1 · Données"), t(
             "Free public sources only: Yahoo Finance (prices, futures, options), FRED (US rates, spreads, macro), the "
             "ECB, the BIS and the Bank of England (curves, policy rates) and official RSS feeds. Prices refresh every "
@@ -131,10 +131,10 @@ def render():
             "avec les autres classes d'actifs et l'angle commercial. Les encadrés gris indiquent les limites des "
             "données gratuites.")),
     ]
-    ui.show('<div class="cas-grid">' + "".join(
+    ui.show('<div class="cas-grid">' + "".join(  # one card per step
         f'<div class="cas-card" style="--accent:{accent}"><div class="cas-step">{ui.esc(a)}</div><p>{b}</p></div>'
         for a, b in steps) + "</div>")
-    ui.insight("read", t(
+    ui.insight("read", t(  # how to use the language and layout switches
         "Use the two switches in the sidebar, under the page list, to switch between <b>French and English</b> and between the "
         "<b>Classic</b> layout (light) and the <b>Terminal</b> layout (dark, monospace, market-screen style). "
         "Pages are listed in the sidebar; hover any chart for exact values.",
@@ -145,17 +145,17 @@ def render():
 
     # One card per page.
     ui.section(t("Pages", "Pages"))
-    ui.show('<div class="cas-grid">' + "".join(
+    ui.show('<div class="cas-grid">' + "".join(  # one card per page of the dashboard
         _card(t(en, fr), ui.ASSET[k][1], f"<p>{t(den, dfr)}</p>") for k, en, fr, den, dfr in PAGES) + "</div>")
 
     # Tools used, then the limits of free data.
     ui.section(t("Built with", "Technologies"))
-    ui.show('<div class="cas-grid">' + _card("Python", ui.ASSET["about"][1], t(
+    ui.show('<div class="cas-grid">' + _card("Python", ui.ASSET["about"][1], t(  # one card: the tools used
         "<p>Streamlit (interface), pandas and NumPy (data and maths), Plotly (charts), yfinance and requests (data "
         "feeds). Open source, deployed on Streamlit Community Cloud.</p>",
         "<p>Streamlit (interface), pandas et NumPy (données et calculs), Plotly (graphiques), yfinance et requests "
         "(flux de données). Code ouvert, déployé sur Streamlit Community Cloud.</p>")) + "</div>")
-    ui.insight("warn", t(
+    ui.insight("warn", t(  # limits of free data
         "Personal educational project. Data are free, can be delayed (about 15 minutes for Yahoo Finance) or "
         "occasionally missing, and pricing models are simplified. Nothing here is investment advice.",
         "Projet personnel à visée pédagogique. Les données sont gratuites, parfois différées (environ 15 minutes pour "
