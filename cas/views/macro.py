@@ -333,6 +333,14 @@ def render():
                          "actions (surtout les valeurs de croissance) et or sous pression. Croissance en baisse → "
                          "l'inverse : les obligations montent, la courbe se pentifie, les spreads de crédit s'écartent."),
                title=t("How a print travels across assets", "Comment une publication se transmet aux autres actifs"))
+    ui.insight("warn", t("Indicator histories are the latest revised values from FRED and the ECB, not the first "
+                         "prints the market saw on release day. They describe the economy well but must not be used "
+                         "to test what investors knew at the time (look-ahead bias); for that, use ALFRED vintages.",
+                         "Les historiques d'indicateurs sont les dernières valeurs révisées de FRED et de la BCE, pas "
+                         "les premières publications vues par le marché le jour de leur sortie. Ils décrivent bien "
+                         "l'économie, mais ne doivent pas servir à tester ce que savaient les investisseurs à l'époque "
+                         "(biais d'anticipation) ; pour cela, il faut les vintages ALFRED."),
+               title=t("Revised data", "Données révisées"))
     ui.section(t("Geopolitics", "Géopolitique"),
                t("Risk events change the price of safety: watch safe havens and energy together.",
                  "Les événements de risque changent le prix de la sécurité : surveillez ensemble valeurs refuges et énergie."))
